@@ -208,7 +208,14 @@ pub struct CineState {
     pub settings: Signal<CineSettings>,
     pub history_groups: Signal<Vec<HistoryDayGroup>>,
     pub history_show_all: Signal<bool>,
+
+    // Playlist Sheet UI
     pub playlist_search: Signal<String>,
+    pub playlist_search_open: Signal<bool>,
+    pub playlist_add_menu_open: Signal<bool>,
+    pub playlist_row_menu: Signal<Option<usize>>,
+    pub playlist_drag_from: Signal<Option<usize>>,
+    pub playlist_drag_over: Signal<Option<usize>>,
 }
 
 impl CineState {
@@ -279,7 +286,13 @@ impl CineState {
             settings: signal(initial_settings),
             history_groups: signal(Vec::new()),
             history_show_all: signal(false),
+
             playlist_search: signal(String::new()),
+            playlist_search_open: signal(false),
+            playlist_add_menu_open: signal(false),
+            playlist_row_menu: signal(None),
+            playlist_drag_from: signal(None),
+            playlist_drag_over: signal(None),
         }
     }
 
@@ -355,11 +368,39 @@ impl CineState {
         }
         if modal == ActiveModal::Playlist {
             self.playlist_search.set(String::new());
+            self.playlist_search_open.set(false);
+            self.playlist_add_menu_open.set(false);
+            self.playlist_row_menu.set(None);
+            self.playlist_drag_from.set(None);
+            self.playlist_drag_over.set(None);
+            self.send_mpv("refresh_playlist", json!({}));
         }
         self.active_modal.set(modal);
     }
 
+    pub fn toggle_playlist_modal(&self) {
+        if self.active_modal.get_untracked() == ActiveModal::Playlist {
+            self.close_modal();
+        } else if !self.idle.get_untracked() || !self.playlist.get_untracked().is_empty() {
+            self.open_modal(ActiveModal::Playlist);
+        }
+    }
+
+    pub fn toggle_playlist_search(&self) {
+        self.playlist_add_menu_open.set(false);
+        self.playlist_row_menu.set(None);
+        let next = !self.playlist_search_open.get_untracked();
+        self.playlist_search_open.set(next);
+        if !next {
+            self.playlist_search.set(String::new());
+        }
+    }
+
     pub fn close_modal(&self) {
+        self.playlist_add_menu_open.set(false);
+        self.playlist_row_menu.set(None);
+        self.playlist_drag_from.set(None);
+        self.playlist_drag_over.set(None);
         self.active_modal.set(ActiveModal::None);
     }
 
@@ -410,12 +451,32 @@ impl CineState {
         self.flash_center_badge(if will_mute { "mute" } else { "volume" });
     }
 
+    pub fn can_go_prev(&self) -> bool {
+        let count = self.playlist_count.get();
+        let pos = self.playlist_pos.get();
+        let has_multiple = count > 1;
+        let loop_list_on = self.loop_mode.get() == LoopMode::Playlist && has_multiple;
+        loop_list_on || (has_multiple && pos > 0)
+    }
+
+    pub fn can_go_next(&self) -> bool {
+        let count = self.playlist_count.get();
+        let pos = self.playlist_pos.get();
+        let has_multiple = count > 1;
+        let loop_list_on = self.loop_mode.get() == LoopMode::Playlist && has_multiple;
+        loop_list_on || (has_multiple && pos >= 0 && pos < count - 1)
+    }
+
     pub fn playlist_prev(&self) {
-        self.send_mpv("playlist_prev", json!({}));
+        if self.can_go_prev() {
+            self.send_mpv("playlist_prev", json!({}));
+        }
     }
 
     pub fn playlist_next(&self) {
-        self.send_mpv("playlist_next", json!({}));
+        if self.can_go_next() {
+            self.send_mpv("playlist_next", json!({}));
+        }
     }
 
     pub fn playlist_play(&self, index: usize) {
@@ -424,7 +485,22 @@ impl CineState {
     }
 
     pub fn playlist_remove(&self, index: usize) {
+        self.playlist_row_menu.set(None);
         self.send_mpv("playlist_remove", json!({ "index": index as i64 }));
+    }
+
+    /// Moves playlist item at `from` to occupy destination slot `dest`, applying mpv's
+    /// `playlist-move` indexing rule (`dest + 1` when moving downward).
+    pub fn playlist_move_to_slot(&self, from: usize, dest: usize) {
+        if from == dest {
+            return;
+        }
+        let mpv_target = if from < dest { dest + 1 } else { dest };
+        self.playlist_row_menu.set(None);
+        self.send_mpv(
+            "playlist_move",
+            json!({ "from": from as i64, "to": mpv_target as i64 }),
+        );
     }
 
     pub fn playlist_move(&self, from: usize, to: usize) {
@@ -927,6 +1003,11 @@ impl CineState {
             "playlist-pos" => {
                 if let Some(pos) = value.as_i64() {
                     self.playlist_pos.set(pos);
+                    self.playlist.update(|items| {
+                        for item in items.iter_mut() {
+                            item.playing = (item.index as i64) == pos;
+                        }
+                    });
                 }
             }
             "playlist-count" => {

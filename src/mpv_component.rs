@@ -342,6 +342,21 @@ impl MpvVideoComponent {
         });
     }
 
+    fn emit_playlist_snapshot(&self) {
+        if let Some(pl) = self.client.get_property_json("playlist") {
+            self.ctx
+                .emit("prop", json!({ "name": "playlist", "value": pl }));
+        }
+        if let Some(pos) = self.client.get_property_i64("playlist-pos") {
+            self.ctx
+                .emit("prop", json!({ "name": "playlist-pos", "value": pos }));
+        }
+        if let Some(cnt) = self.client.get_property_i64("playlist-count") {
+            self.ctx
+                .emit("prop", json!({ "name": "playlist-count", "value": cnt }));
+        }
+    }
+
     fn save_session(&self, clear: bool) {
         let items: Vec<(String, Option<String>)> = if clear {
             Vec::new()
@@ -479,14 +494,26 @@ impl NativeComponent for MpvVideoComponent {
             }
             "playlist_play" => {
                 if let Some(idx) = args.get("index").and_then(|v| v.as_i64()) {
-                    let _ = self.client.set_property_i64("playlist-pos", idx);
                     let _ = self.client.set_property_flag("pause", false);
+                    let s = idx.to_string();
+                    if let Err(e) = self.client.command_async(&["playlist-play-index", &s]) {
+                        log::warn!("playlist-play-index {idx} failed: {e}");
+                        let _ = self.client.set_property_i64("playlist-pos", idx);
+                    }
                 }
             }
             "playlist_remove" => {
                 if let Some(idx) = args.get("index").and_then(|v| v.as_i64()) {
+                    // Match original Cine: when removing the last item while it is playing,
+                    // switch playback to the previous item first so mpv does not go idle.
+                    let count = self.client.get_property_i64("playlist-count").unwrap_or(0);
+                    let pos = self.client.get_property_i64("playlist-pos").unwrap_or(-1);
+                    if idx > 0 && idx == count - 1 && idx == pos {
+                        let _ = self.client.set_property_i64("playlist-pos", idx - 1);
+                    }
                     let s = idx.to_string();
-                    let _ = self.client.command_async(&["playlist-remove", &s]);
+                    let _ = self.client.command(&["playlist-remove", &s]);
+                    self.emit_playlist_snapshot();
                 }
             }
             "playlist_move" => {
@@ -496,16 +523,21 @@ impl NativeComponent for MpvVideoComponent {
                 ) {
                     let f = from.to_string();
                     let t = to.to_string();
-                    let _ = self.client.command_async(&["playlist-move", &f, &t]);
+                    let _ = self.client.command(&["playlist-move", &f, &t]);
+                    self.emit_playlist_snapshot();
                 }
             }
             "playlist_shuffle" => {
                 let on = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
                 if on {
-                    let _ = self.client.command_async(&["playlist-shuffle"]);
+                    let _ = self.client.command(&["playlist-shuffle"]);
                 } else {
-                    let _ = self.client.command_async(&["playlist-unshuffle"]);
+                    let _ = self.client.command(&["playlist-unshuffle"]);
                 }
+                self.emit_playlist_snapshot();
+            }
+            "refresh_playlist" => {
+                self.emit_playlist_snapshot();
             }
             "set_loop" => {
                 if let Some(mode) = args.get("mode").and_then(|v| v.as_str()) {

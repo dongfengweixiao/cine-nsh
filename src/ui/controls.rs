@@ -152,12 +152,12 @@ pub fn osd_controls_bar(state: CineState) -> View {
                         .flex_row()
                         .items_center()
                         .gap(px(4.0))
-                        .child(osd_icon_button(
-                            icon(Icon::Prev, 18.0),
-                            "Previous",
-                            false,
-                            move || state.playlist_prev(),
-                        ))
+                        .child(
+                            osd_icon_button(icon(Icon::Prev, 18.0), "Previous", false, move || {
+                                state.playlist_prev();
+                            })
+                            .opacity(move || if state.can_go_prev() { 1.0_f32 } else { 0.38_f32 }),
+                        )
                         .child(osd_icon_button(
                             dynamic(move || {
                                 if state.paused.get() || state.eof.get() {
@@ -170,12 +170,12 @@ pub fn osd_controls_bar(state: CineState) -> View {
                             false,
                             move || state.toggle_pause(),
                         ))
-                        .child(osd_icon_button(
-                            icon(Icon::Next, 18.0),
-                            "Next",
-                            false,
-                            move || state.playlist_next(),
-                        ))
+                        .child(
+                            osd_icon_button(icon(Icon::Next, 18.0), "Next", false, move || {
+                                state.playlist_next();
+                            })
+                            .opacity(move || if state.can_go_next() { 1.0_f32 } else { 0.38_f32 }),
+                        )
                         .child(osd_icon_button(
                             dynamic(move || {
                                 let muted = state.muted.get();
@@ -243,11 +243,16 @@ pub fn osd_controls_bar(state: CineState) -> View {
                         .flex_row()
                         .items_center()
                         .gap(px(4.0))
-                        .child(osd_icon_button(
-                            icon(Icon::Shuffle, 17.0),
-                            "Shuffle Playlist",
-                            move || state.shuffle.get(),
-                            move || state.toggle_shuffle(),
+                        .child(when(
+                            move || state.playlist_count.get() > 1,
+                            move || {
+                                osd_icon_button(
+                                    icon(Icon::Shuffle, 17.0),
+                                    "Shuffle Playlist",
+                                    move || state.shuffle.get(),
+                                    move || state.toggle_shuffle(),
+                                )
+                            },
                         ))
                         .child(osd_icon_button(
                             icon(Icon::AbLoop, 17.0),
@@ -271,7 +276,7 @@ pub fn osd_controls_bar(state: CineState) -> View {
                             icon(Icon::Playlist, 17.0),
                             "Playlist",
                             move || state.active_modal.get() == ActiveModal::Playlist,
-                            move || state.open_modal(ActiveModal::Playlist),
+                            move || state.toggle_playlist_modal(),
                         ))
                         .child(osd_icon_button(
                             icon(Icon::Options, 17.0),

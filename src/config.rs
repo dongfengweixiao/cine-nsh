@@ -33,6 +33,12 @@ pub const AUDIO_EXTS: &[&str] = &[
 
 pub const PLAYLIST_EXTS: &[&str] = &["m3u", "m3u8", "pls", "xspf"];
 
+pub const IMAGE_EXTS: &[&str] = &[
+    "jpg", "jpeg", "png", "webp", "gif", "bmp", "tiff", "tif", "avif", "jxl", "svg",
+];
+
+pub const ISO_EXTS: &[&str] = &["iso", "img"];
+
 pub const ASPECT_LABELS: &[&str] = &[
     "Original", "16:9", "4:3", "1:1", "16:10", "2.00:1", "2.21:1", "2.35:1", "2.39:1", "5:4",
 ];
@@ -433,6 +439,72 @@ pub fn is_media_file(path: &str) -> bool {
         })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaylistItemKind {
+    Directory { empty: bool },
+    Video,
+    Audio,
+    Playlist,
+    Image,
+    Iso,
+    Url,
+    Missing,
+    Multimedia,
+}
+
+/// Classifies a playlist item path into the icon category used by original Cine's `playlist.py`.
+pub fn classify_playlist_item(path: &str) -> PlaylistItemKind {
+    if !is_local_path(path) {
+        return PlaylistItemKind::Url;
+    }
+    let clean = strip_file_uri(path);
+    let p = Path::new(&clean);
+    if p.is_dir() {
+        let empty = fs::read_dir(p)
+            .map(|mut rd| rd.next().is_none())
+            .unwrap_or(false);
+        return PlaylistItemKind::Directory { empty };
+    }
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+    if ISO_EXTS.iter().any(|s| s.eq_ignore_ascii_case(ext)) {
+        return PlaylistItemKind::Iso;
+    }
+    if PLAYLIST_EXTS.iter().any(|s| s.eq_ignore_ascii_case(ext)) {
+        return PlaylistItemKind::Playlist;
+    }
+    if VIDEO_EXTS.iter().any(|s| s.eq_ignore_ascii_case(ext)) {
+        return PlaylistItemKind::Video;
+    }
+    if AUDIO_EXTS.iter().any(|s| s.eq_ignore_ascii_case(ext)) {
+        return PlaylistItemKind::Audio;
+    }
+    if IMAGE_EXTS.iter().any(|s| s.eq_ignore_ascii_case(ext)) {
+        return PlaylistItemKind::Image;
+    }
+    if !p.exists() && clean.starts_with('/') {
+        return PlaylistItemKind::Missing;
+    }
+    PlaylistItemKind::Multimedia
+}
+
+/// Returns the parent directory name (or full path fallback) shown as context for playlist entries.
+pub fn parent_dir_label(path: &str) -> Option<String> {
+    if !is_local_path(path) {
+        return None;
+    }
+    let clean = strip_file_uri(path);
+    let parent = Path::new(&clean).parent()?;
+    parent
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            let s = parent.to_string_lossy();
+            (!s.is_empty()).then(|| s.into_owned())
+        })
+}
+
 pub fn display_title_for_path(path: &str, title: Option<&str>) -> String {
     if !is_local_path(path) {
         if let Some(t) = title.filter(|t| !t.trim().is_empty()) {
@@ -443,11 +515,20 @@ pub fn display_title_for_path(path: &str, title: Option<&str>) -> String {
     if let Some(t) = title.filter(|t| !t.trim().is_empty()) {
         return t.to_owned();
     }
-    Path::new(path)
-        .file_stem()
+    let clean = strip_file_uri(path);
+    let p = Path::new(&clean);
+    if p.is_dir() {
+        return p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&clean)
+            .to_owned();
+    }
+    p.file_stem()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
-        .unwrap_or(path)
+        .unwrap_or(&clean)
         .to_owned()
 }
 
@@ -526,5 +607,33 @@ mod tests {
         assert!(is_audio_file("/music/song.flac"));
         assert!(is_local_path("/movies/film.mkv"));
         assert!(!is_local_path("https://example.com/video.mp4"));
+        assert_eq!(
+            classify_playlist_item("https://example.com/video.mp4"),
+            PlaylistItemKind::Url
+        );
+        assert_eq!(
+            classify_playlist_item("/movies/film.mkv"),
+            PlaylistItemKind::Video
+        );
+        assert_eq!(
+            classify_playlist_item("/music/song.flac"),
+            PlaylistItemKind::Audio
+        );
+        assert_eq!(
+            classify_playlist_item("/lists/mix.m3u8"),
+            PlaylistItemKind::Playlist
+        );
+        assert_eq!(
+            classify_playlist_item("/pics/cover.png"),
+            PlaylistItemKind::Image
+        );
+        assert_eq!(
+            classify_playlist_item("/discs/bluray.iso"),
+            PlaylistItemKind::Iso
+        );
+        assert_eq!(
+            parent_dir_label("/home/user/Videos/clip.mp4").as_deref(),
+            Some("Videos")
+        );
     }
 }

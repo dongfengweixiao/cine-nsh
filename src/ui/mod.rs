@@ -127,7 +127,8 @@ pub fn CinePlayer() -> impl IntoElement {
         .on_file_drop(move |e: &FileDropEvent| {
             state.drag_hover.set(false);
             let paths: Vec<String> = e.uris.iter().map(|u| u.to_string()).collect();
-            state.load_paths(paths, false);
+            let append = state.active_modal.get_untracked() == ActiveModal::Playlist;
+            state.load_paths(paths, append);
         })
         // Layer 1: Native libmpv OpenGL video surface
         .child(
@@ -305,14 +306,14 @@ pub fn CinePlayer() -> impl IntoElement {
                 .child(context_menu_card(state))
                 .into_element(),
         }))
-        // Layer 10: Drag & Drop indicator overlay
+        // Layer 10: Drag & Drop indicator overlay (above modals when Playlist is open)
         .child(when(
             move || state.drag_hover.get(),
-            || {
+            move || {
                 view()
                     .absolute()
                     .inset_0()
-                    .z_index(60)
+                    .z_index(85)
                     .pointer_events(PointerEvents::None)
                     .bg(c_rgba(ACCENT, 0.22))
                     .border_2()
@@ -324,10 +325,16 @@ pub fn CinePlayer() -> impl IntoElement {
                     .gap(px(12.0))
                     .child(icon(Icon::ListAdd, 56.0))
                     .child(
-                        text("Drop files to play")
-                            .text_size(px(22.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(c_rgb(TEXT_PRIMARY)),
+                        text(move || {
+                            if state.active_modal.get() == ActiveModal::Playlist {
+                                "Add to Playlist"
+                            } else {
+                                "Drop files to play"
+                            }
+                        })
+                        .text_size(px(22.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(c_rgb(TEXT_PRIMARY)),
                     )
             },
         ))
@@ -413,17 +420,39 @@ fn register_shortcuts(state: CineState) {
     on_key("ctrl+o", move |_| state.prompt_open_files(false));
     on_key("ctrl+shift+o", move |_| state.prompt_open_files(true));
     on_key("ctrl+i", move |_| state.prompt_open_folder(false));
+    on_key("ctrl+shift+i", move |_| state.prompt_open_folder(true));
     on_key("ctrl+u", move |_| {
         state.open_modal(ActiveModal::OpenUrl { append: false });
     });
-    on_key("ctrl+p", move |_| state.open_modal(ActiveModal::Playlist));
+    on_key("ctrl+shift+u", move |_| {
+        state.open_modal(ActiveModal::OpenUrl { append: true });
+    });
+    on_key("ctrl+p", move |_| state.toggle_playlist_modal());
+    on_key("ctrl+f", move |_| {
+        if state.active_modal.get_untracked() == ActiveModal::Playlist {
+            state.toggle_playlist_search();
+        }
+    });
     on_key("ctrl+h", move |_| state.open_modal(ActiveModal::History));
     on_key("ctrl+,", move |_| state.open_modal(ActiveModal::Preferences));
     on_key("ctrl+/", move |_| state.open_modal(ActiveModal::Shortcuts));
     // Note: Ctrl+Q is natively reserved by NSH to quit the application.
 
-    // Escape: close modal -> close popups -> exit fullscreen
+    // Escape: close playlist popovers/search -> close modal -> close popups -> exit fullscreen
     on_key("escape", move |_| {
+        if state.active_modal.get_untracked() == ActiveModal::Playlist {
+            if state.playlist_row_menu.get_untracked().is_some()
+                || state.playlist_add_menu_open.get_untracked()
+            {
+                state.playlist_row_menu.set(None);
+                state.playlist_add_menu_open.set(false);
+                return;
+            }
+            if state.playlist_search_open.get_untracked() {
+                state.toggle_playlist_search();
+                return;
+            }
+        }
         if state.active_modal.get_untracked() != ActiveModal::None {
             state.close_modal();
         } else if state.active_popover.get_untracked() != ActivePopover::None

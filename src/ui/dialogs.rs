@@ -4,15 +4,18 @@ use nsh_base::{input, switch};
 use nsh_core::prelude::*;
 
 use crate::{
-    config::{display_title_for_path, is_local_path},
+    config::{
+        PlaylistItemKind, classify_playlist_item, display_title_for_path, is_local_path,
+        parent_dir_label,
+    },
     shortcuts::SHORTCUT_SECTIONS,
-    state::{ActiveModal, CineState},
+    state::{ActiveModal, CineState, PlaylistItem},
     ui::{
         icons::{Icon, app_logo, icon},
         theme::{
-            ACCENT, ACCENT_SOFT, BG_ELEVATED, BG_SURFACE, DESTRUCTIVE, DESTRUCTIVE_HOVER,
-            TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, c_rgb, c_rgba, modal_backdrop_bg,
-            primary_pill_button, secondary_pill_button, separator_line,
+            ACCENT, BG_ELEVATED, BG_SURFACE, DESTRUCTIVE, DESTRUCTIVE_HOVER, TEXT_MUTED,
+            TEXT_PRIMARY, TEXT_SECONDARY, c_rgb, c_rgba, menu_action_row, modal_backdrop_bg,
+            popover_card, primary_pill_button, secondary_pill_button, separator_line,
         },
     },
 };
@@ -24,7 +27,7 @@ pub fn active_modal_layer(state: CineState) -> AnyElement {
         ActiveModal::OpenUrl { append } => {
             modal_shell(state, open_url_dialog(state, append)).into_element()
         }
-        ActiveModal::Playlist => modal_shell(state, playlist_dialog(state)).into_element(),
+        ActiveModal::Playlist => bottom_sheet_shell(state, playlist_sheet(state)).into_element(),
         ActiveModal::History => modal_shell(state, history_dialog(state)).into_element(),
         ActiveModal::Preferences => modal_shell(state, preferences_dialog(state)).into_element(),
         ActiveModal::Shortcuts => modal_shell(state, shortcuts_dialog(state)).into_element(),
@@ -44,6 +47,29 @@ fn modal_shell(state: CineState, card: View) -> View {
         .p(px(24.0))
         .on_press(move |_: &PressEvent| state.close_modal())
         .child(card.on_press(|_: &PressEvent| {}))
+}
+
+/// Bottom-sheet modal container matching original Cine's `Adw.Dialog` (`presentation-mode: bottom_sheet`).
+fn bottom_sheet_shell(state: CineState, sheet: View) -> View {
+    view()
+        .absolute()
+        .inset_0()
+        .z_index(80)
+        .bg(modal_backdrop_bg())
+        .flex()
+        .items_end()
+        .justify_center()
+        .pt(px(46.0))
+        .px(px(16.0))
+        .on_press(move |_: &PressEvent| state.close_modal())
+        .on_mouse_up(move |_: &MouseEvent| {
+            state.playlist_drag_from.set(None);
+            state.playlist_drag_over.set(None);
+        })
+        .child(sheet.on_press(move |_: &PressEvent| {
+            state.playlist_add_menu_open.set(false);
+            state.playlist_row_menu.set(None);
+        }))
 }
 
 fn modal_header(title: &'static str, subtitle: Option<String>, state: CineState) -> View {
@@ -161,200 +187,606 @@ fn open_url_dialog(state: CineState, append: bool) -> View {
         )
 }
 
-// --- Playlist Dialog ----------------------------------------------------------------------
+// --- Playlist Bottom Sheet (aligned with original `src/playlist.blp` & `src/playlist.py`) -
 
-fn playlist_dialog(state: CineState) -> View {
-    let count = state.playlist.get().len();
-    let subtitle = if count == 1 {
-        "1 item".to_owned()
-    } else {
-        format!("{count} items")
-    };
+fn filter_playlist_items(items: &[PlaylistItem], raw_query: &str) -> Vec<PlaylistItem> {
+    let query = raw_query.trim().to_lowercase();
+    if query.is_empty() {
+        return items.to_vec();
+    }
+    items
+        .iter()
+        .filter(|it| {
+            it.title.to_lowercase().contains(&query)
+                || it.filename.to_lowercase().contains(&query)
+        })
+        .cloned()
+        .collect()
+}
 
-    dialog_card(580.0, 540.0)
-        .child(modal_header("Playlist", Some(subtitle), state))
-        .child(separator_line())
-        // Toolbar: Add Files, Add Folder, Add URL, Save M3U8, Search
+fn playlist_item_icon(kind: PlaylistItemKind) -> (Icon, f32) {
+    match kind {
+        PlaylistItemKind::Directory { empty } => (Icon::Folder, if empty { 0.5 } else { 1.0 }),
+        PlaylistItemKind::Video => (Icon::VideoGeneric, 1.0),
+        PlaylistItemKind::Audio => (Icon::AudioGeneric, 1.0),
+        PlaylistItemKind::Playlist => (Icon::PlaylistM3u, 1.0),
+        PlaylistItemKind::Image => (Icon::ImageGeneric, 1.0),
+        PlaylistItemKind::Iso => (Icon::Iso, 1.0),
+        PlaylistItemKind::Url => (Icon::Globe, 1.0),
+        PlaylistItemKind::Missing => (Icon::Warning, 1.0),
+        PlaylistItemKind::Multimedia => (Icon::Multimedia, 1.0),
+    }
+}
+
+fn sheet_header_icon_btn(
+    which: Icon,
+    label: &'static str,
+    active: impl IntoReactive<bool>,
+    on_click: impl Fn() + 'static,
+) -> View {
+    let active = active.into_reactive();
+    view()
+        .w(px(32.0))
+        .h(px(32.0))
+        .rounded_lg()
+        .bg(move || {
+            if active.get() {
+                c_rgba(0xFFFFFF, 0.20)
+            } else {
+                c_rgba(0xFFFFFF, 0.0)
+            }
+        })
+        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.14)))
+        .active(|s| s.bg(c_rgba(0xFFFFFF, 0.22)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .role(AccessibilityRole::Button)
+        .label(label)
+        .on_press(move |_: &PressEvent| on_click())
+        .child(icon(which, 16.0))
+}
+
+fn playlist_sheet(state: CineState) -> View {
+    view()
+        .relative()
+        .w_full()
+        .max_w(px(610.0))
+        .h_full()
+        .rounded_t(px(16.0))
+        .bg(c_rgba(0x050506, 0.94))
+        .border_t_1()
+        .border_l_1()
+        .border_r_1()
+        .border_color(c_rgba(0xFFFFFF, 0.13))
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        // HeaderBar: [Add, Search, Save]   [Playlist / N items]   [Close]
         .child(
             view()
                 .w_full()
-                .px(px(16.0))
-                .py(px(10.0))
+                .h(px(54.0))
+                .px(px(12.0))
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .gap(px(8.0))
+                // Left action group
                 .child(
                     view()
+                        .w(px(108.0))
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
-                        .child(toolbar_chip("+ Files", move || state.prompt_open_files(true)))
-                        .child(toolbar_chip("+ Folder", move || {
-                            state.prompt_open_folder(true);
-                        }))
-                        .child(toolbar_chip("+ URL", move || {
-                            state.open_modal(ActiveModal::OpenUrl { append: true });
-                        }))
-                        .child(toolbar_chip("Save .m3u8", move || {
-                            state.prompt_save_playlist();
-                        })),
+                        .gap(px(4.0))
+                        .child(sheet_header_icon_btn(
+                            Icon::ListAdd,
+                            "Add",
+                            move || state.playlist_add_menu_open.get(),
+                            move || {
+                                state.playlist_row_menu.set(None);
+                                state.playlist_add_menu_open.update(|v| *v = !*v);
+                            },
+                        ))
+                        .child(sheet_header_icon_btn(
+                            Icon::Search,
+                            "Search",
+                            move || state.playlist_search_open.get(),
+                            move || state.toggle_playlist_search(),
+                        ))
+                        .child(
+                            sheet_header_icon_btn(Icon::Save, "Save Playlist", false, move || {
+                                if !state.playlist.get_untracked().is_empty() {
+                                    state.playlist_add_menu_open.set(false);
+                                    state.playlist_row_menu.set(None);
+                                    state.prompt_save_playlist();
+                                }
+                            })
+                            .opacity(move || {
+                                if state.playlist.get().is_empty() {
+                                    0.38_f32
+                                } else {
+                                    1.0_f32
+                                }
+                            }),
+                        ),
                 )
+                // Center title + reactive item count subtitle
                 .child(
-                    input()
-                        .w(px(180.0))
-                        .h(px(32.0))
-                        .px(px(10.0))
-                        .rounded_lg()
-                        .bg(c_rgb(BG_ELEVATED))
-                        .border_1()
-                        .border_color(c_rgba(0xFFFFFF, 0.12))
-                        .text_color(c_rgb(TEXT_PRIMARY))
-                        .text_size(px(12.0))
-                        .placeholder("Search…")
-                        .placeholder_color(c_rgb(TEXT_MUTED))
-                        .value(state.playlist_search)
-                        .on_change(move |q: &str| state.playlist_search.set(q.to_owned())),
+                    view()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(1.0))
+                        .child(
+                            text("Playlist")
+                                .text_size(px(15.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(c_rgb(TEXT_PRIMARY)),
+                        )
+                        .child(
+                            text(move || {
+                                let items = state.playlist.get();
+                                let query = state.playlist_search.get();
+                                let count = if query.trim().is_empty() {
+                                    items.len()
+                                } else {
+                                    filter_playlist_items(&items, &query).len()
+                                };
+                                if count == 1 {
+                                    "1 item".to_owned()
+                                } else {
+                                    format!("{count} items")
+                                }
+                            })
+                            .text_size(px(11.0))
+                            .text_color(c_rgb(TEXT_SECONDARY)),
+                        ),
+                )
+                // Right close button (same outer width as left group for true visual centering)
+                .child(
+                    view()
+                        .w(px(108.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_end()
+                        .child(
+                            view()
+                                .w(px(30.0))
+                                .h(px(30.0))
+                                .rounded_full()
+                                .bg(c_rgba(0xFFFFFF, 0.08))
+                                .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
+                                .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .role(AccessibilityRole::Button)
+                                .label("Close")
+                                .on_press(move |_: &PressEvent| state.close_modal())
+                                .child(icon(Icon::Close, 14.0)),
+                        ),
                 ),
         )
+        // Collapsible SearchBar (toggled via Search button or Ctrl+F)
+        .child(when(
+            move || state.playlist_search_open.get(),
+            move || {
+                view()
+                    .w_full()
+                    .px(px(16.0))
+                    .pb(px(10.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        view()
+                            .w_full()
+                            .max_w(px(340.0))
+                            .h(px(34.0))
+                            .px(px(10.0))
+                            .rounded_lg()
+                            .bg(c_rgb(BG_ELEVATED))
+                            .border_1()
+                            .border_color(c_rgba(0xFFFFFF, 0.14))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(icon(Icon::Search, 14.0).opacity(0.65))
+                            .child(
+                                input()
+                                    .flex_1()
+                                    .h(px(30.0))
+                                    .bg(c_rgba(0x000000, 0.0))
+                                    .text_color(c_rgb(TEXT_PRIMARY))
+                                    .text_size(px(13.0))
+                                    .label("Search playlist")
+                                    .placeholder("Search…")
+                                    .placeholder_color(c_rgb(TEXT_MUTED))
+                                    .value(state.playlist_search)
+                                    .on_change(move |q: &str| {
+                                        state.playlist_search.set(q.to_owned());
+                                    }),
+                            )
+                            .child(when(
+                                move || !state.playlist_search.get().is_empty(),
+                                move || {
+                                    view()
+                                        .w(px(22.0))
+                                        .h(px(22.0))
+                                        .rounded_full()
+                                        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.14)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .role(AccessibilityRole::Button)
+                                        .label("Clear Search")
+                                        .on_press(move |_: &PressEvent| {
+                                            state.playlist_search.set(String::new());
+                                        })
+                                        .child(icon(Icon::Close, 11.0))
+                                },
+                            )),
+                    )
+            },
+        ))
         .child(separator_line())
+        // Scrollable Adwaita boxed card list (`cine-list-view`)
         .child(
             scroll().flex_1().child(
                 view()
                     .w_full()
-                    .p(px(12.0))
+                    .px(px(12.0))
+                    .pt(px(10.0))
+                    .pb(px(22.0))
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
                     .child(dynamic(move || {
-                        let query = state.playlist_search.get().trim().to_lowercase();
-                        let items = state.playlist.get();
-                        let total = items.len();
-                        let filtered: Vec<_> = items
-                            .into_iter()
-                            .filter(|it| {
-                                query.is_empty()
-                                    || it.title.to_lowercase().contains(&query)
-                                    || it.filename.to_lowercase().contains(&query)
-                            })
-                            .collect();
+                        let all_items = state.playlist.get();
+                        let total = all_items.len();
+                        let query = state.playlist_search.get();
+                        let filtered = filter_playlist_items(&all_items, &query);
+                        let open_row_menu = state.playlist_row_menu.get();
 
                         if filtered.is_empty() {
                             return view()
                                 .w_full()
-                                .py(px(40.0))
+                                .py(px(64.0))
                                 .flex()
+                                .flex_col()
                                 .items_center()
                                 .justify_center()
+                                .gap(px(6.0))
                                 .child(
                                     text(if total == 0 {
                                         "Playlist is empty"
                                     } else {
                                         "No Results Found"
                                     })
-                                    .text_size(px(14.0))
-                                    .text_color(c_rgb(TEXT_MUTED)),
+                                    .text_size(px(16.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(c_rgb(TEXT_SECONDARY)),
                                 )
                                 .into_element();
                         }
 
-                        let mut col = view().w_full().flex().flex_col().gap(px(4.0));
-                        for item in filtered {
+                        let shown_len = filtered.len();
+                        let mut card_list = view()
+                            .w_full()
+                            .rounded_xl()
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(c_rgba(0x000000, 0.50))
+                            .flex()
+                            .flex_col();
+
+                        for (pos_in_list, item) in filtered.into_iter().enumerate() {
                             let idx = item.index;
                             let is_playing = item.playing;
-                            let path_clone = item.filename.clone();
+                            let is_last = pos_in_list + 1 == shown_len;
                             let is_local = is_local_path(&item.filename);
+                            let kind = classify_playlist_item(&item.filename);
+                            let (kind_icon, kind_opacity) = playlist_item_icon(kind);
+                            let parent_hint = parent_dir_label(&item.filename);
+                            let path_clone = item.filename.clone();
+                            let row_actions_label = format!("Item Actions: {}", item.title);
+                            let row_menu_open = open_row_menu == Some(idx);
+
+                            let base_bg = if is_playing {
+                                c_rgba(0x52525E, 0.72)
+                            } else {
+                                c_rgba(0x3C3C3E, 0.56)
+                            };
 
                             let mut row = view()
                                 .w_full()
-                                .px(px(12.0))
-                                .py(px(9.0))
-                                .rounded_lg()
-                                .bg(if is_playing {
-                                    c_rgb(ACCENT_SOFT)
-                                } else {
-                                    c_rgba(0xFFFFFF, 0.04)
+                                .min_h(px(46.0))
+                                .px(px(14.0))
+                                .py(px(8.0))
+                                .bg(base_bg)
+                                .hover(|s| s.bg(c_rgba(0x5A5A64, 0.78)))
+                                .active(|s| s.bg(c_rgba(0x666672, 0.84)))
+                                .opacity(move || {
+                                    if state.playlist_drag_from.get() == Some(idx) {
+                                        0.55_f32
+                                    } else {
+                                        1.0_f32
+                                    }
                                 })
-                                .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.11)))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(10.0))
-                                .child(
-                                    view()
-                                        .flex_1()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(10.0))
-                                        .overflow_hidden()
-                                        .cursor_pointer()
-                                        .on_press(move |_: &PressEvent| state.playlist_play(idx))
-                                        .child(icon(
-                                            if is_playing {
-                                                Icon::Play
-                                            } else if is_local {
-                                                Icon::VideoGeneric
-                                            } else {
-                                                Icon::Globe
-                                            },
-                                            15.0,
-                                        ))
-                                        .child(
-                                            text(item.title)
-                                                .text_size(px(13.0))
-                                                .font_weight(if is_playing {
-                                                    FontWeight::SEMIBOLD
-                                                } else {
-                                                    FontWeight::NORMAL
-                                                })
-                                                .text_color(c_rgb(TEXT_PRIMARY))
-                                                .truncate(),
-                                        ),
-                                );
-
-                            let mut actions = view()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(4.0));
-
-                            if idx > 0 {
-                                actions = actions.child(small_action_btn("↑", "Move Up", move || {
-                                    state.playlist_move(idx, idx - 1);
-                                }));
-                            }
-                            if idx + 1 < total {
-                                actions = actions.child(small_action_btn(
-                                    "↓",
-                                    "Move Down",
+                                .style_when(
                                     move || {
-                                        state.playlist_move(idx, idx + 2);
+                                        let from = state.playlist_drag_from.get();
+                                        from.is_some()
+                                            && from != Some(idx)
+                                            && state.playlist_drag_over.get() == Some(idx)
                                     },
-                                ));
-                            }
-                            if is_local {
-                                actions = actions.child(small_icon_btn(
-                                    Icon::Folder,
-                                    "Open Item Location",
-                                    move || state.reveal_file(path_clone.clone()),
-                                ));
-                            }
-                            actions = actions.child(small_icon_btn(
-                                Icon::Trash,
-                                "Remove from Playlist",
-                                move || state.playlist_remove(idx),
-                            ));
+                                    |s| s.border_t(px(2.0)).border_t_color(c_rgb(ACCENT)),
+                                )
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(12.0))
+                                .cursor_pointer()
+                                .on_press_down(move |_: &PressEvent| {
+                                    state.playlist_drag_from.set(Some(idx));
+                                    state.playlist_drag_over.set(Some(idx));
+                                })
+                                .on_mouse_enter(move |_: &MouseEvent| {
+                                    if state.playlist_drag_from.get_untracked().is_some() {
+                                        state.playlist_drag_over.set(Some(idx));
+                                    }
+                                })
+                                .on_mouse_up(move |_: &MouseEvent| {
+                                    let from = state.playlist_drag_from.get_untracked();
+                                    state.playlist_drag_from.set(None);
+                                    state.playlist_drag_over.set(None);
+                                    if let Some(src) = from
+                                        && src != idx
+                                    {
+                                        state.playlist_move_to_slot(src, idx);
+                                    }
+                                })
+                                .on_press(move |_: &PressEvent| {
+                                    state.playlist_add_menu_open.set(false);
+                                    state.playlist_row_menu.set(None);
+                                    state.playlist_drag_from.set(None);
+                                    state.playlist_drag_over.set(None);
+                                    state.playlist_play(idx);
+                                })
+                                .on_context_menu(move |_: &ContextMenuEvent| {
+                                    state.playlist_add_menu_open.set(false);
+                                    state.playlist_drag_from.set(None);
+                                    state.playlist_drag_over.set(None);
+                                    state.playlist_row_menu.set(Some(idx));
+                                });
 
-                            row = row.child(actions);
-                            col = col.child(row);
+                            if !is_last || row_menu_open {
+                                row = row.border_b_1().border_color(c_rgba(0x000000, 0.45));
+                            }
+
+                            // Leading file-type icon
+                            row = row.child(icon(kind_icon, 16.0).opacity(kind_opacity));
+
+                            // Center title (+ subtle parent folder hint)
+                            let mut text_col = view()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .overflow_hidden()
+                                .gap(px(1.0))
+                                .child(
+                                    text(item.title)
+                                        .text_size(px(13.0))
+                                        .font_weight(if is_playing {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .text_color(c_rgb(TEXT_PRIMARY))
+                                        .opacity(kind_opacity)
+                                        .truncate(),
+                                );
+                            if let Some(dir) = parent_hint {
+                                text_col = text_col.child(
+                                    text(dir)
+                                        .text_size(px(11.0))
+                                        .text_color(c_rgb(TEXT_MUTED))
+                                        .truncate(),
+                                );
+                            }
+                            row = row.child(text_col);
+
+                            // Trailing playing indicator (matching original Cine) + subtle menu trigger
+                            let mut trailing = view()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0));
+
+                            if is_playing {
+                                trailing = trailing.child(icon(Icon::Play, 14.0));
+                            }
+
+                            trailing = trailing.child(
+                                view()
+                                    .w(px(26.0))
+                                    .h(px(26.0))
+                                    .rounded_full()
+                                    .bg(if row_menu_open {
+                                        c_rgba(0xFFFFFF, 0.18)
+                                    } else {
+                                        c_rgba(0xFFFFFF, 0.0)
+                                    })
+                                    .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .role(AccessibilityRole::Button)
+                                    .label(row_actions_label)
+                                    .on_press_down(|_: &PressEvent| {})
+                                    .on_press(move |_: &PressEvent| {
+                                        state.playlist_add_menu_open.set(false);
+                                        state.playlist_row_menu.update(|cur| {
+                                            if *cur == Some(idx) {
+                                                *cur = None;
+                                            } else {
+                                                *cur = Some(idx);
+                                            }
+                                        });
+                                    })
+                                    .child(
+                                        text("⋯")
+                                            .text_size(px(14.0))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(c_rgb(TEXT_SECONDARY)),
+                                    ),
+                            );
+
+                            row = row.child(trailing);
+                            card_list = card_list.child(row);
+
+                            // Inline contextual action bar (opened by right-click or ⋯ button)
+                            if row_menu_open {
+                                let mut ctx_bar = view()
+                                    .w_full()
+                                    .px(px(14.0))
+                                    .py(px(7.0))
+                                    .bg(c_rgba(0x1B1C22, 0.96))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap(px(6.0))
+                                    .on_press(|_: &PressEvent| {});
+
+                                if !is_last {
+                                    ctx_bar = ctx_bar
+                                        .border_b_1()
+                                        .border_color(c_rgba(0x000000, 0.55));
+                                }
+
+                                if idx > 0 {
+                                    ctx_bar = ctx_bar.child(row_ctx_chip(
+                                        "Move Up",
+                                        false,
+                                        move || state.playlist_move_to_slot(idx, idx - 1),
+                                    ));
+                                }
+                                if idx + 1 < total {
+                                    ctx_bar = ctx_bar.child(row_ctx_chip(
+                                        "Move Down",
+                                        false,
+                                        move || state.playlist_move_to_slot(idx, idx + 1),
+                                    ));
+                                }
+                                if is_local {
+                                    ctx_bar = ctx_bar.child(row_ctx_chip(
+                                        "Open Item Location",
+                                        false,
+                                        move || {
+                                            state.playlist_row_menu.set(None);
+                                            state.reveal_file(path_clone.clone());
+                                        },
+                                    ));
+                                }
+                                ctx_bar = ctx_bar.child(row_ctx_chip(
+                                    "Remove from Playlist",
+                                    true,
+                                    move || state.playlist_remove(idx),
+                                ));
+
+                                card_list = card_list.child(ctx_bar);
+                            }
                         }
-                        col.into_element()
+
+                        card_list.into_element()
                     })),
             ),
+        )
+        // Floating Add dropdown popover anchored under the `+` button
+        .child(when(
+            move || state.playlist_add_menu_open.get(),
+            move || {
+                view()
+                    .absolute()
+                    .top(px(50.0))
+                    .left(px(12.0))
+                    .z_index(20)
+                    .child(
+                        popover_card(224.0)
+                            .child(menu_action_row(
+                                "Add Files",
+                                Some("Ctrl+Shift+O"),
+                                false,
+                                move || {
+                                    state.playlist_add_menu_open.set(false);
+                                    state.prompt_open_files(true);
+                                },
+                            ))
+                            .child(menu_action_row(
+                                "Add Folder",
+                                Some("Ctrl+Shift+I"),
+                                false,
+                                move || {
+                                    state.playlist_add_menu_open.set(false);
+                                    state.prompt_open_folder(true);
+                                },
+                            ))
+                            .child(menu_action_row(
+                                "Add URL",
+                                Some("Ctrl+Shift+U"),
+                                false,
+                                move || {
+                                    state.playlist_add_menu_open.set(false);
+                                    state.open_modal(ActiveModal::OpenUrl { append: true });
+                                },
+                            )),
+                    )
+            },
+        ))
+}
+
+fn row_ctx_chip(label: &'static str, destructive: bool, on_click: impl Fn() + 'static) -> View {
+    view()
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded_md()
+        .bg(if destructive {
+            c_rgba(DESTRUCTIVE, 0.20)
+        } else {
+            c_rgba(0xFFFFFF, 0.08)
+        })
+        .hover(move |s| {
+            s.bg(if destructive {
+                c_rgba(DESTRUCTIVE_HOVER, 0.34)
+            } else {
+                c_rgba(0xFFFFFF, 0.16)
+            })
+        })
+        .cursor_pointer()
+        .role(AccessibilityRole::Button)
+        .label(label)
+        .on_press(move |_: &PressEvent| on_click())
+        .child(
+            text(label)
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if destructive {
+                    c_rgb(0xFF7B80)
+                } else {
+                    c_rgb(TEXT_PRIMARY)
+                }),
         )
 }
 
@@ -1044,25 +1476,6 @@ fn about_dialog(state: CineState) -> View {
 }
 
 // --- Small Helpers ------------------------------------------------------------------------
-
-fn toolbar_chip(label: &'static str, on_click: impl Fn() + 'static) -> View {
-    view()
-        .px(px(10.0))
-        .py(px(6.0))
-        .rounded_lg()
-        .bg(c_rgba(0xFFFFFF, 0.09))
-        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
-        .cursor_pointer()
-        .role(AccessibilityRole::Button)
-        .label(label)
-        .on_press(move |_: &PressEvent| on_click())
-        .child(
-            text(label)
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(c_rgb(TEXT_PRIMARY)),
-        )
-}
 
 fn small_action_btn(
     text_label: &'static str,

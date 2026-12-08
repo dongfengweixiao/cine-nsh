@@ -1,7 +1,11 @@
 //! Headless NSH integration tests driving `CinePlayer` through `nsh_testing::Headless`.
 
-use cine_nsh::CinePlayer;
-use nsh_core::platform::Os;
+use cine_nsh::{
+    CinePlayer,
+    state::{CineState, PlaylistItem},
+    ui::{controls::osd_controls_bar, dialogs::active_modal_layer},
+};
+use nsh_core::{platform::Os, prelude::*};
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, WAIT, windowed_root};
 
@@ -77,4 +81,105 @@ fn watch_history_dialog_opens_from_start_page() {
     app.press("Watch History").unwrap();
     app.wait_for("Watch History").unwrap();
     app.press("Close").unwrap();
+}
+
+#[component]
+fn PlaylistFixture() -> impl IntoElement {
+    let state = CineState::new();
+    state.idle.set(false);
+    state.osd_visible.set(true);
+    state.playlist_pos.set(0);
+    state.playlist_count.set(3);
+    state.playlist.set(vec![
+        PlaylistItem {
+            index: 0,
+            filename: "/videos/movie_one.mkv".to_owned(),
+            title: "movie_one".to_owned(),
+            playing: true,
+        },
+        PlaylistItem {
+            index: 1,
+            filename: "/music/track_two.flac".to_owned(),
+            title: "track_two".to_owned(),
+            playing: false,
+        },
+        PlaylistItem {
+            index: 2,
+            filename: "https://example.com/live.m3u8".to_owned(),
+            title: "Live Stream".to_owned(),
+            playing: false,
+        },
+    ]);
+
+    view()
+        .relative()
+        .size_full()
+        .child(
+            view()
+                .absolute()
+                .bottom(px(0.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .child(osd_controls_bar(state)),
+        )
+        .child(active_modal_layer(state))
+}
+
+#[test]
+fn playlist_button_opens_sheet_with_add_search_and_item_actions() {
+    let mut config = EngineConfig::new(windowed_root::<PlaylistFixture>());
+    config.environment.os = Os::Linux;
+    config.viewport = size(px(960.0), px(600.0));
+    let mut app = Headless::start(config).expect("start playlist fixture");
+    app.first_render().expect("first render");
+
+    // Click Playlist button in the bottom OSD bar (icon button matched by a11y label)
+    app.wait_for("0:00").unwrap();
+    app.press("Playlist").unwrap();
+    app.wait_for("3 items").unwrap();
+    app.wait_for("movie_one").unwrap();
+    app.wait_for("track_two").unwrap();
+    app.wait_for("Live Stream").unwrap();
+
+    // Open the `+` Add dropdown menu
+    app.press("Add").unwrap();
+    app.wait_for("Add Files").unwrap();
+    app.wait_for("Add Folder").unwrap();
+    app.wait_for("Add URL").unwrap();
+    app.press("Add URL").unwrap();
+    app.wait_for("Enter a video stream URL (HTTP/HTTPS, HLS, YouTube via yt-dlp, or local path):")
+        .unwrap();
+    app.press("Cancel").unwrap();
+
+    // Re-open Playlist and test collapsible SearchBar live filtering
+    app.press("Playlist").unwrap();
+    app.wait_for("3 items").unwrap();
+    app.press("Search").unwrap();
+    app.type_text("Search playlist", "track_two").unwrap();
+    app.wait_for("1 item").unwrap();
+    app.wait_for("track_two").unwrap();
+
+    // Non-matching query displays No Results Found
+    app.clear("Search playlist").unwrap();
+    app.type_text("Search playlist", "zzz_no_match").unwrap();
+    app.wait_for("0 items").unwrap();
+    app.wait_for("No Results Found").unwrap();
+
+    // Clear search and open per-row contextual actions
+    app.press("Clear Search").unwrap();
+    app.wait_for("3 items").unwrap();
+    app.press("Item Actions: movie_one").unwrap();
+    app.wait_for("Move Down").unwrap();
+    app.wait_for("Open Item Location").unwrap();
+    app.wait_for("Remove from Playlist").unwrap();
+
+    // Clicking a playlist item triggers playback and closes the sheet
+    app.press("track_two").unwrap();
+    app.wait_for_gone("3 items", WAIT).unwrap();
+
+    // Re-open and close via Close button
+    app.press("Playlist").unwrap();
+    app.wait_for("3 items").unwrap();
+    app.press("Close").unwrap();
+    app.wait_for_gone("3 items", WAIT).unwrap();
 }

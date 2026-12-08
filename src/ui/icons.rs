@@ -71,6 +71,14 @@ const RAW_VIDEO_GENERIC: &str =
     include_str!("../../assets/icons/actions/cine-video-x-generic-symbolic.svg");
 const RAW_LIST_ADD: &str =
     include_str!("../../assets/icons/actions/cine-list-add-symbolic.svg");
+const RAW_MULTIMEDIA: &str =
+    include_str!("../../assets/icons/actions/cine-applications-multimedia-symbolic.svg");
+const RAW_IMAGE_GENERIC: &str =
+    include_str!("../../assets/icons/actions/cine-image-x-generic-symbolic.svg");
+const RAW_ISO: &str = include_str!("../../assets/icons/actions/cine-iso-symbolic.svg");
+const RAW_PLAYLIST_M3U: &str =
+    include_str!("../../assets/icons/actions/cine-playlist-m3u-symbolic.svg");
+const RAW_WARNING: &str = include_str!("../../assets/icons/actions/cine-warning-symbolic.svg");
 
 const RAW_MENU: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M2 3.5h12v1.5H2zm0 3.75h12v1.5H2zM2 11h12v1.5H2z"/></svg>"##;
 const RAW_HISTORY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M8 2a6 6 0 1 0 6 6h-1.5A4.5 4.5 0 1 1 8 3.5V6l3-2.5L8 1v1zm-.75 3v3.5l2.75 1.65.75-1.23-2-1.2V5h-1.5z"/></svg>"##;
@@ -114,6 +122,11 @@ pub enum Icon {
     AudioGeneric,
     VideoGeneric,
     ListAdd,
+    Multimedia,
+    ImageGeneric,
+    Iso,
+    PlaylistM3u,
+    Warning,
     Menu,
     History,
     Close,
@@ -158,6 +171,11 @@ impl Icon {
             Self::AudioGeneric => RAW_AUDIO_GENERIC,
             Self::VideoGeneric => RAW_VIDEO_GENERIC,
             Self::ListAdd => RAW_LIST_ADD,
+            Self::Multimedia => RAW_MULTIMEDIA,
+            Self::ImageGeneric => RAW_IMAGE_GENERIC,
+            Self::Iso => RAW_ISO,
+            Self::PlaylistM3u => RAW_PLAYLIST_M3U,
+            Self::Warning => RAW_WARNING,
             Self::Menu => RAW_MENU,
             Self::History => RAW_HISTORY,
             Self::Close => RAW_CLOSE,
@@ -175,6 +193,7 @@ impl Icon {
         let mut s = raw
             .replace("url(&quot;#gpa:foreground&quot;) rgb(0,0,0)", hex_color)
             .replace("url(\"#gpa:foreground\") rgb(0,0,0)", hex_color)
+            .replace("url(#gpa:foreground) rgb(0,0,0)", hex_color)
             .replace("url(#gpa:foreground) #000000", hex_color)
             .replace("url(#gpa:foreground) #000", hex_color)
             .replace("rgb(0,0,0)", hex_color)
@@ -219,7 +238,7 @@ pub fn app_logo(size_px: f32) -> Svg {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 39] = [
+    const ALL_ICONS: [Icon; 44] = [
         Icon::Play,
         Icon::Pause,
         Icon::Prev,
@@ -253,6 +272,11 @@ mod tests {
         Icon::AudioGeneric,
         Icon::VideoGeneric,
         Icon::ListAdd,
+        Icon::Multimedia,
+        Icon::ImageGeneric,
+        Icon::Iso,
+        Icon::PlaylistM3u,
+        Icon::Warning,
         Icon::Menu,
         Icon::History,
         Icon::Close,
