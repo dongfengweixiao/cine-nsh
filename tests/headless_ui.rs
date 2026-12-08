@@ -3,7 +3,10 @@
 use cine_nsh::{
     CinePlayer,
     state::{CineState, PlaylistItem},
-    ui::{controls::osd_controls_bar, dialogs::active_modal_layer},
+    ui::{
+        controls::{active_popover_layer, osd_controls_bar},
+        dialogs::active_modal_layer,
+    },
 };
 use nsh_core::{platform::Os, prelude::*};
 use nsh_engine::EngineConfig;
@@ -122,6 +125,7 @@ fn PlaylistFixture() -> impl IntoElement {
                 .right(px(0.0))
                 .child(osd_controls_bar(state)),
         )
+        .child(active_popover_layer(state))
         .child(active_modal_layer(state))
 }
 
@@ -182,4 +186,70 @@ fn playlist_button_opens_sheet_with_add_search_and_item_actions() {
     app.wait_for("3 items").unwrap();
     app.press("Close").unwrap();
     app.wait_for_gone("3 items", WAIT).unwrap();
+}
+
+#[test]
+fn options_button_opens_popover_and_controls_mpv_settings() {
+    let mut config = EngineConfig::new(windowed_root::<PlaylistFixture>());
+    config.environment.os = Os::Linux;
+    config.viewport = size(px(960.0), px(720.0));
+    let mut app = Headless::start(config).expect("start options fixture");
+    app.first_render().expect("first render");
+
+    app.wait_for("0:00").unwrap();
+    app.press("Options").unwrap();
+    app.wait_for("Reset All").unwrap();
+    app.wait_for("Aspect Ratio").unwrap();
+    app.wait_for("Crop").unwrap();
+    app.wait_for("Playback Speed").unwrap();
+
+    // Ensure the scroll container inside Options has real rendered height (not collapsed to 0px)
+    let scroll_heights: Vec<f32> = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .filter(|n| format!("{:?}", n.kind) == "Scroll")
+        .map(|n| n.bounds.size.height.0)
+        .collect();
+    assert!(
+        scroll_heights.iter().any(|&h| h > 300.0),
+        "expected non-collapsed Options scroll area (>300px), got {scroll_heights:?}"
+    );
+
+    // Aspect Ratio dropdown
+    app.press("Select Aspect Ratio").unwrap();
+    app.wait_for("16:9").unwrap();
+    app.press("Aspect Ratio: 16:9").unwrap();
+    app.wait_for("16:9").unwrap();
+
+    // Crop dropdown
+    app.press("Select Crop").unwrap();
+    app.wait_for("2.35:1").unwrap();
+    app.press("Crop: 2.35:1").unwrap();
+    app.wait_for("2.35:1").unwrap();
+
+    // Rotate, Zoom, Subtitle Delay, Playback Speed
+    app.press("Rotate Right").unwrap();
+    app.wait_for("90°").unwrap();
+    app.press("Increase Zoom").unwrap();
+    app.wait_for("0.05").unwrap();
+    app.press("Increase Subtitle Delay").unwrap();
+    app.wait_for("0.1s").unwrap();
+    app.press("Increase Playback Speed").unwrap();
+    app.wait_for("1.25x").unwrap();
+
+    // Individual reset
+    app.press("Reset Rotation").unwrap();
+    app.wait_for_gone("90°", WAIT).unwrap();
+
+    // Reset All restores every control to defaults
+    app.press("Reset All").unwrap();
+    app.wait_for_gone("16:9", WAIT).unwrap();
+    app.wait_for_gone("2.35:1", WAIT).unwrap();
+    app.wait_for_gone("1.25x", WAIT).unwrap();
+    app.wait_for("1.00x").unwrap();
+
+    // Toggle Options button closes popover
+    app.press("Options").unwrap();
+    app.wait_for_gone("Reset All", WAIT).unwrap();
 }

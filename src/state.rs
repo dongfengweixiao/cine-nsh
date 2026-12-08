@@ -107,6 +107,7 @@ pub struct ContextMenuPos {
 pub struct VideoOptions {
     pub aspect_idx: usize,
     pub crop_idx: usize,
+    pub custom_crop: bool,
     pub rotate: i64,
     pub flip_h: bool,
     pub flip_v: bool,
@@ -125,6 +126,7 @@ impl Default for VideoOptions {
         Self {
             aspect_idx: 0,
             crop_idx: 0,
+            custom_crop: false,
             rotate: 0,
             flip_h: false,
             flip_v: false,
@@ -137,6 +139,26 @@ impl Default for VideoOptions {
             sub_delay: 0.0,
             audio_delay: 0.0,
         }
+    }
+}
+
+impl VideoOptions {
+    pub fn has_any_modified(&self, speed: f64) -> bool {
+        self.aspect_idx != 0
+            || self.crop_idx != 0
+            || self.custom_crop
+            || self.rotate != 0
+            || self.flip_h
+            || self.flip_v
+            || self.zoom.abs() > 0.001
+            || self.contrast != 0
+            || self.brightness != 0
+            || self.gamma != 0
+            || self.saturation != 0
+            || self.hue != 0
+            || self.sub_delay.abs() > 0.001
+            || self.audio_delay.abs() > 0.001
+            || (speed - 1.0).abs() > 0.001
     }
 }
 
@@ -190,6 +212,7 @@ pub struct CineState {
 
     // Video options
     pub options: Signal<VideoOptions>,
+    pub options_dropdown: Signal<Option<&'static str>>,
 
     // UI chrome
     pub osd_visible: Signal<bool>,
@@ -270,6 +293,7 @@ impl CineState {
             ab_loop_b: signal(false),
 
             options: signal(VideoOptions::default()),
+            options_dropdown: signal(None),
 
             osd_visible: signal(true),
             osd_hide_seq: signal(0),
@@ -347,6 +371,7 @@ impl CineState {
 
     pub fn close_popups(&self) {
         self.active_popover.set(ActivePopover::None);
+        self.options_dropdown.set(None);
         self.context_menu.set(None);
     }
 
@@ -355,7 +380,12 @@ impl CineState {
         let cur = self.active_popover.get_untracked();
         if cur == pop {
             self.active_popover.set(ActivePopover::None);
+            self.options_dropdown.set(None);
         } else {
+            if pop == ActivePopover::Options {
+                self.options_dropdown.set(None);
+                self.send_mpv("refresh_options", json!({}));
+            }
             self.active_popover.set(pop);
             self.osd_visible.set(true);
         }
@@ -727,27 +757,15 @@ impl CineState {
 
     pub fn set_crop_idx(&self, idx: usize) {
         let clamped = idx.min(ASPECT_RATIOS.len() - 1);
-        self.options.update(|o| o.crop_idx = clamped);
-        if clamped == 0 {
-            self.send_mpv("set_prop", json!({ "name": "video-crop", "value": "" }));
-            return;
-        }
-        let w = self.video_w.get_untracked() as f64;
-        let h = self.video_h.get_untracked() as f64;
-        if w <= 0.0 || h <= 0.0 {
-            return;
-        }
-        if let Some(target_ratio) = ASPECT_RATIOS[clamped] {
-            let curr = w / h;
-            let (nw, nh) = if curr > target_ratio {
-                ((h * target_ratio) as i64, h as i64)
-            } else {
-                (w as i64, (w / target_ratio) as i64)
-            };
-            self.send_mpv(
-                "set_prop",
-                json!({ "name": "video-crop", "value": format!("{nw}x{nh}") }),
-            );
+        self.options.update(|o| {
+            o.crop_idx = clamped;
+            o.custom_crop = false;
+        });
+        match ASPECT_RATIOS[clamped] {
+            None => self.send_mpv("set_crop", json!({ "ratio": null })),
+            Some(target_ratio) => {
+                self.send_mpv("set_crop", json!({ "ratio": target_ratio }));
+            }
         }
     }
 
@@ -1150,9 +1168,24 @@ impl CineState {
                     self.loop_mode.set(LoopMode::Playlist);
                 }
             }
+            "video-aspect-override" => {
+                if let Some(val) = value.as_f64() {
+                    let idx = match_aspect_override(val);
+                    self.options.update(|o| o.aspect_idx = idx);
+                }
+            }
+            "video-crop" => {
+                if let Some(crop_str) = value.as_str() {
+                    let (idx, custom) = match_crop_string(crop_str);
+                    self.options.update(|o| {
+                        o.crop_idx = idx;
+                        o.custom_crop = custom;
+                    });
+                }
+            }
             "video-rotate" => {
                 if let Some(r) = value.as_i64() {
-                    self.options.update(|o| o.rotate = r);
+                    self.options.update(|o| o.rotate = r.rem_euclid(360));
                 }
             }
             "video-zoom" => {
@@ -1207,5 +1240,67 @@ fn json_id_str(v: &JsonValue) -> String {
         JsonValue::Bool(false) | JsonValue::Null => "no".to_owned(),
         JsonValue::Bool(true) => "auto".to_owned(),
         _ => "no".to_owned(),
+    }
+}
+
+/// Maps mpv's `video-aspect-override` numeric value back into `ASPECT_RATIOS` index
+/// (matching original `options.py:_on_active_changed`).
+pub fn match_aspect_override(val: f64) -> usize {
+    if !val.is_finite() || val <= 0.0 {
+        return 0;
+    }
+    for (i, r) in ASPECT_RATIOS.iter().enumerate().skip(1) {
+        if let Some(ratio) = r
+            && (val - *ratio).abs() < 0.001
+        {
+            return i;
+        }
+    }
+    0
+}
+
+/// Maps mpv's `video-crop` string (e.g. `"1900x958"` or `"1900x958+0+60"`) back into
+/// `(preset_idx, is_custom_nonempty_crop)` (matching `options.py:_on_active_changed`).
+pub fn match_crop_string(crop_str: &str) -> (usize, bool) {
+    let trimmed = crop_str.trim();
+    if trimmed.is_empty() {
+        return (0, false);
+    }
+    let Some((w_part, rest)) = trimmed.split_once('x') else {
+        return (0, true);
+    };
+    let h_part = rest.split(['+', '-']).next().unwrap_or(rest);
+    let (Ok(w), Ok(h)) = (w_part.parse::<f64>(), h_part.parse::<f64>()) else {
+        return (0, true);
+    };
+    if w <= 0.0 || h <= 0.0 {
+        return (0, true);
+    }
+    let current_ratio = w / h;
+    for (i, r) in ASPECT_RATIOS.iter().enumerate().skip(1) {
+        if let Some(ratio) = r
+            && (current_ratio - *ratio).abs() < 0.01
+        {
+            return (i, false);
+        }
+    }
+    (0, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aspect_and_crop_matching_aligns_with_cine_options() {
+        assert_eq!(match_aspect_override(-1.0), 0);
+        assert_eq!(match_aspect_override(16.0 / 9.0), 1);
+        assert_eq!(match_aspect_override(4.0 / 3.0), 2);
+        assert_eq!(match_aspect_override(2.35), 7);
+
+        assert_eq!(match_crop_string(""), (0, false));
+        assert_eq!(match_crop_string("1920x1080"), (1, false));
+        assert_eq!(match_crop_string("1920x817+0+131"), (7, false));
+        assert_eq!(match_crop_string("1200x700"), (0, true));
     }
 }

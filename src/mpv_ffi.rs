@@ -325,6 +325,20 @@ impl MpvClient {
         if err < 0 { None } else { Some(val) }
     }
 
+    pub fn get_property_double(&self, name: &str) -> Option<f64> {
+        let cname = CString::new(name).ok()?;
+        let mut val: f64 = 0.0;
+        let err = unsafe {
+            mpv_get_property(
+                self.handle,
+                cname.as_ptr(),
+                MPV_FORMAT_DOUBLE,
+                (&mut val as *mut f64).cast(),
+            )
+        };
+        if err < 0 { None } else { Some(val) }
+    }
+
     pub fn get_property_string(&self, name: &str) -> Option<String> {
         let cname = CString::new(name).ok()?;
         unsafe {

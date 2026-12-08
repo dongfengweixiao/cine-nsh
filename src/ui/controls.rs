@@ -575,6 +575,7 @@ fn tracks_popover(state: CineState, kind: &'static str) -> View {
         .into_iter()
         .filter(|t| t.track_type == kind && !t.albumart)
         .collect();
+    let track_count = tracks.len().max(1);
 
     let mut list = view().w_full().flex().flex_col().gap(px(2.0));
 
@@ -632,8 +633,11 @@ fn tracks_popover(state: CineState, kind: &'static str) -> View {
             }));
     }
 
+    let row_count = track_count + if kind == "sub" || kind == "audio" { 2 } else { 1 };
+    let desired_h = (56.0 + row_count as f32 * 36.0).clamp(110.0, 360.0);
+
     popover_card(290.0)
-        .max_h(px(360.0))
+        .h(move || px(desired_h.min((window().height.0 - 150.0).max(120.0))))
         .child(
             view().px(px(10.0)).py(px(4.0)).child(
                 text(heading)
@@ -649,6 +653,7 @@ fn tracks_popover(state: CineState, kind: &'static str) -> View {
 fn chapters_popover(state: CineState) -> View {
     let cur = state.current_chapter.get();
     let chapters = state.chapters.get();
+    let desired_h = (56.0 + chapters.len() as f32 * 36.0).clamp(110.0, 360.0);
 
     let mut list = view().w_full().flex().flex_col().gap(px(2.0));
     for ch in chapters {
@@ -661,7 +666,7 @@ fn chapters_popover(state: CineState) -> View {
     }
 
     popover_card(300.0)
-        .max_h(px(360.0))
+        .h(move || px(desired_h.min((window().height.0 - 150.0).max(120.0))))
         .child(
             view().px(px(10.0)).py(px(4.0)).child(
                 text("Chapters")

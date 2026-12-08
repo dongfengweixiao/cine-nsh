@@ -794,6 +794,7 @@ fn row_ctx_chip(label: &'static str, destructive: bool, on_click: impl Fn() + 's
 
 fn history_dialog(state: CineState) -> View {
     dialog_card(540.0, 520.0)
+        .h(move || px((window().height.0 - 64.0).clamp(260.0, 520.0)))
         .child(
             view()
                 .w_full()
@@ -1000,6 +1001,7 @@ fn preferences_dialog(state: CineState) -> View {
     let sub_font_sig = signal(state.settings.get_untracked().subtitle_font);
 
     dialog_card(540.0, 560.0)
+        .h(move || px((window().height.0 - 64.0).clamp(260.0, 560.0)))
         .child(modal_header("Preferences", None, state))
         .child(separator_line())
         .child(
@@ -1431,6 +1433,7 @@ fn shortcuts_dialog(state: CineState) -> View {
     }
 
     dialog_card(540.0, 540.0)
+        .h(move || px((window().height.0 - 64.0).clamp(260.0, 540.0)))
         .child(modal_header("Keyboard Shortcuts", None, state))
         .child(separator_line())
         .child(scroll().flex_1().child(content))

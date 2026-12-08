@@ -357,6 +357,54 @@ impl MpvVideoComponent {
         }
     }
 
+    fn emit_options_snapshot(&self) {
+        if let Some(v) = self.client.get_property_double("video-aspect-override") {
+            self.ctx
+                .emit("prop", json!({ "name": "video-aspect-override", "value": v }));
+        }
+        let crop = self
+            .client
+            .get_property_string("video-crop")
+            .unwrap_or_default();
+        self.ctx
+            .emit("prop", json!({ "name": "video-crop", "value": crop }));
+
+        for int_prop in [
+            "video-rotate",
+            "contrast",
+            "brightness",
+            "gamma",
+            "saturation",
+            "hue",
+        ] {
+            if let Some(v) = self.client.get_property_i64(int_prop) {
+                self.ctx
+                    .emit("prop", json!({ "name": int_prop, "value": v }));
+            }
+        }
+        for dbl_prop in ["video-zoom", "sub-delay", "audio-delay", "speed"] {
+            if let Some(v) = self.client.get_property_double(dbl_prop) {
+                self.ctx
+                    .emit("prop", json!({ "name": dbl_prop, "value": v }));
+            }
+        }
+        let flip_h_str = self.paths.flip_h_shader.to_string_lossy().into_owned();
+        let flip_v_str = self.paths.flip_v_shader.to_string_lossy().into_owned();
+        let shaders = self
+            .client
+            .get_property_json("glsl-shaders")
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        let flip_h = shaders
+            .iter()
+            .any(|s| s.as_str() == Some(flip_h_str.as_str()));
+        let flip_v = shaders
+            .iter()
+            .any(|s| s.as_str() == Some(flip_v_str.as_str()));
+        self.ctx
+            .emit("flip_state", json!({ "h": flip_h, "v": flip_v }));
+    }
+
     fn save_session(&self, clear: bool) {
         let items: Vec<(String, Option<String>)> = if clear {
             Vec::new()
@@ -587,43 +635,77 @@ impl NativeComponent for MpvVideoComponent {
             }
             "set_prop" => {
                 if let Some(prop) = args.get("name").and_then(|v| v.as_str()) {
-                    match args.get("value") {
-                        Some(JsonValue::String(s)) => {
-                            let _ = self.client.set_property_string(prop, s);
-                        }
-                        Some(JsonValue::Bool(b)) => {
-                            let _ = self.client.set_property_flag(prop, *b);
-                        }
+                    let res = match args.get("value") {
+                        Some(JsonValue::String(s)) => self.client.set_property_string(prop, s),
+                        Some(JsonValue::Bool(b)) => self.client.set_property_flag(prop, *b),
                         Some(JsonValue::Number(n)) => {
-                            if let Some(f) = n.as_f64() {
-                                let _ = self.client.set_property_double(prop, f);
+                            if let Some(i) = n.as_i64() {
+                                self.client.set_property_i64(prop, i)
+                            } else if let Some(f) = n.as_f64() {
+                                self.client.set_property_double(prop, f)
+                            } else {
+                                Ok(())
                             }
                         }
-                        _ => {}
+                        _ => Ok(()),
+                    };
+                    if let Err(e) = res {
+                        log::warn!("mpv set_prop {prop} failed: {e}");
                     }
                 }
+            }
+            "set_crop" => {
+                // Match original Cine `options.py:_on_crop_changed`: query live video-params/w & h.
+                let Some(target_ratio) = args.get("ratio").and_then(|v| v.as_f64()) else {
+                    let _ = self.client.set_property_string("video-crop", "");
+                    return;
+                };
+                if target_ratio <= 0.0 {
+                    let _ = self.client.set_property_string("video-crop", "");
+                    return;
+                }
+                let w = self.client.get_property_i64("video-params/w").unwrap_or(0) as f64;
+                let h = self.client.get_property_i64("video-params/h").unwrap_or(0) as f64;
+                if w > 0.0 && h > 0.0 {
+                    let curr = w / h;
+                    let (nw, nh) = if curr > target_ratio {
+                        ((h * target_ratio) as i64, h as i64)
+                    } else {
+                        (w as i64, (w / target_ratio) as i64)
+                    };
+                    let crop = format!("{nw}x{nh}");
+                    if let Err(e) = self.client.set_property_string("video-crop", &crop) {
+                        log::warn!("mpv set video-crop={crop} failed: {e}");
+                    }
+                }
+            }
+            "refresh_options" => {
+                self.emit_options_snapshot();
             }
             "toggle_flip_h" => {
                 let p = self.paths.flip_h_shader.to_string_lossy().into_owned();
                 let _ = self
                     .client
                     .command(&["change-list", "glsl-shaders", "toggle", &p]);
+                self.emit_options_snapshot();
             }
             "toggle_flip_v" => {
                 let p = self.paths.flip_v_shader.to_string_lossy().into_owned();
                 let _ = self
                     .client
                     .command(&["change-list", "glsl-shaders", "toggle", &p]);
+                self.emit_options_snapshot();
             }
             "reset_flip" => {
                 let ph = self.paths.flip_h_shader.to_string_lossy().into_owned();
                 let pv = self.paths.flip_v_shader.to_string_lossy().into_owned();
                 let _ = self
                     .client
-                    .command_async(&["change-list", "glsl-shaders", "remove", &ph]);
+                    .command(&["change-list", "glsl-shaders", "remove", &ph]);
                 let _ = self
                     .client
-                    .command_async(&["change-list", "glsl-shaders", "remove", &pv]);
+                    .command(&["change-list", "glsl-shaders", "remove", &pv]);
+                self.emit_options_snapshot();
             }
             "reset_all_options" => {
                 let _ = self.client.set_property_string("video-aspect-override", "no");
@@ -642,10 +724,11 @@ impl NativeComponent for MpvVideoComponent {
                 let pv = self.paths.flip_v_shader.to_string_lossy().into_owned();
                 let _ = self
                     .client
-                    .command_async(&["change-list", "glsl-shaders", "remove", &ph]);
+                    .command(&["change-list", "glsl-shaders", "remove", &ph]);
                 let _ = self
                     .client
-                    .command_async(&["change-list", "glsl-shaders", "remove", &pv]);
+                    .command(&["change-list", "glsl-shaders", "remove", &pv]);
+                self.emit_options_snapshot();
             }
             "screenshot" => {
                 let mode = args
