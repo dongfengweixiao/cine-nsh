@@ -1,0 +1,27 @@
+[package]
+name = "cine-nsh"
+version = "0.1.0"
+edition = "2024"
+description = "Cine video player refactored in Rust using the NSH (Native Shell) framework and libmpv"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+nsh-core = { version = "0.8.1", features = ["animation", "svg"] }
+nsh-base = { version = "0.8.1", default-features = false }
+nsh-engine = { version = "0.8.1", default-features = false }
+nsh-platform-linux = { version = "0.8.1", default-features = false, features = ["svg"] }
+
+gtk4 = { version = "0.11", features = ["v4_14"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+env_logger = "0.11"
+chrono = "0.4"
+dirs = "6"
+libc = "0.2"
+
+[dev-dependencies]
+nsh-testing = { version = "0.8.1", default-features = false }
+
+[build-dependencies]
+pkg-config = "0.3"
