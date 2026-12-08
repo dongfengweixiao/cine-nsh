@@ -327,9 +327,9 @@ pub fn CinePlayer() -> impl IntoElement {
                     .child(
                         text(move || {
                             if state.active_modal.get() == ActiveModal::Playlist {
-                                "Add to Playlist"
+                                state.t("Add to Playlist")
                             } else {
-                                "Drop files to play"
+                                state.t("Drop files to play")
                             }
                         })
                         .text_size(px(22.0))
@@ -373,46 +373,71 @@ pub fn CinePlayer() -> impl IntoElement {
 }
 
 fn context_menu_card(state: CineState) -> View {
-    let mut card = popover_card(210.0);
+    let mut card = popover_card(224.0);
     if !state.idle.get_untracked() {
         card = card
-            .child(menu_action_row("Play / Pause", Some("Space"), false, move || {
-                state.toggle_pause();
-                state.close_popups();
-            }))
-            .child(menu_action_row("Previous", None, false, move || {
-                state.playlist_prev();
-                state.close_popups();
-            }))
-            .child(menu_action_row("Next", None, false, move || {
+            .child(menu_action_row(
+                state.t("Play/Pause"),
+                Some("Space"),
+                false,
+                move || {
+                    state.toggle_pause();
+                    state.close_popups();
+                },
+            ))
+            .child(menu_action_row(
+                state.t("Previous"),
+                None,
+                false,
+                move || {
+                    state.playlist_prev();
+                    state.close_popups();
+                },
+            ))
+            .child(menu_action_row(state.t("Next"), None, false, move || {
                 state.playlist_next();
                 state.close_popups();
             }))
             .child(separator_line());
     }
 
-    card.child(menu_action_row("Open Files", Some("Ctrl+O"), false, move || {
-        state.prompt_open_files(false);
-    }))
-    .child(menu_action_row("Open Folder", Some("Ctrl+I"), false, move || {
-        state.prompt_open_folder(false);
-    }))
-    .child(menu_action_row("Open URL", Some("Ctrl+U"), false, move || {
-        state.open_modal(ActiveModal::OpenUrl { append: false });
-    }))
-    .child(separator_line())
-    .child(menu_action_row("Playlist", Some("Ctrl+P"), false, move || {
-        state.open_modal(ActiveModal::Playlist);
-    }))
+    card.child(menu_action_row(
+        state.t("Open Files"),
+        Some("Ctrl+O"),
+        false,
+        move || state.prompt_open_files(false),
+    ))
     .child(menu_action_row(
-        "Watch History",
+        state.t("Open Folder"),
+        Some("Ctrl+I"),
+        false,
+        move || state.prompt_open_folder(false),
+    ))
+    .child(menu_action_row(
+        state.t("Open URL"),
+        Some("Ctrl+U"),
+        false,
+        move || state.open_modal(ActiveModal::OpenUrl { append: false }),
+    ))
+    .child(separator_line())
+    .child(menu_action_row(
+        state.t("Playlist"),
+        Some("Ctrl+P"),
+        false,
+        move || state.toggle_playlist_modal(),
+    ))
+    .child(menu_action_row(
+        state.t("Watch History"),
         Some("Ctrl+H"),
         false,
         move || state.open_modal(ActiveModal::History),
     ))
-    .child(menu_action_row("Preferences", Some("Ctrl+,"), false, move || {
-        state.open_modal(ActiveModal::Preferences);
-    }))
+    .child(menu_action_row(
+        state.t("Preferences"),
+        Some("Ctrl+,"),
+        false,
+        move || state.open_modal(ActiveModal::Preferences),
+    ))
 }
 
 fn register_shortcuts(state: CineState) {
@@ -502,21 +527,21 @@ fn register_shortcuts(state: CineState) {
     on_key("[", when_playing(|s| {
         let next = (s.speed.get_untracked() / 1.1).max(0.25);
         s.set_speed(next);
-        s.show_toast(format!("Speed: {:.2}x", next));
+        s.show_toast(format!("{}: {:.2}x", s.t_now("Speed"), next));
     }));
     on_key("]", when_playing(|s| {
         let next = (s.speed.get_untracked() * 1.1).min(10.0);
         s.set_speed(next);
-        s.show_toast(format!("Speed: {:.2}x", next));
+        s.show_toast(format!("{}: {:.2}x", s.t_now("Speed"), next));
     }));
     on_key("backspace", when_playing(|s| {
         s.set_speed(1.0);
-        s.show_toast("Speed: 1.00x");
+        s.show_toast(format!("{}: 1.00x", s.t_now("Speed")));
     }));
     on_key("c", when_playing(|s| {
         let next = !s.sub_visible.get_untracked();
         s.send_mpv("set_prop", json!({ "name": "sub-visibility", "value": next }));
-        s.show_toast(if next { "Subtitles On" } else { "Subtitles Hidden" });
+        s.show_toast(s.t_now(if next { "Subtitles On" } else { "Subtitles Hidden" }));
     }));
     on_key("z", when_playing(|s| {
         s.send_mpv("cycle_track", json!({ "prop": "sub", "dir": "up" }));
@@ -533,22 +558,22 @@ fn register_shortcuts(state: CineState) {
     on_key(",", when_playing(|s| {
         let next = s.options.get_untracked().sub_delay - 0.1;
         s.set_sub_delay(next);
-        s.show_toast(format!("Subtitle Delay: {:.1}s", next));
+        s.show_toast(format!("{}: {:.1}s", s.t_now("Subtitle Delay"), next));
     }));
     on_key(".", when_playing(|s| {
         let next = s.options.get_untracked().sub_delay + 0.1;
         s.set_sub_delay(next);
-        s.show_toast(format!("Subtitle Delay: {:.1}s", next));
+        s.show_toast(format!("{}: {:.1}s", s.t_now("Subtitle Delay"), next));
     }));
     on_key("=", when_playing(|s| {
         let next = s.options.get_untracked().zoom + 0.05;
         s.set_zoom(next);
-        s.show_toast(format!("Zoom: {:.2}", next));
+        s.show_toast(format!("{}: {:.2}", s.t_now("Zoom"), next));
     }));
     on_key("-", when_playing(|s| {
         let next = s.options.get_untracked().zoom - 0.05;
         s.set_zoom(next);
-        s.show_toast(format!("Zoom: {:.2}", next));
+        s.show_toast(format!("{}: {:.2}", s.t_now("Zoom"), next));
     }));
     on_key("s", when_playing(|s| {
         s.send_mpv("screenshot", json!({ "mode": "subtitles" }));
@@ -559,41 +584,41 @@ fn register_shortcuts(state: CineState) {
     on_key("1", when_playing(|s| {
         let next = s.options.get_untracked().contrast - 1;
         s.set_eq("contrast", next);
-        s.show_toast(format!("Contrast: {next}"));
+        s.show_toast(format!("{}: {next}", s.t_now("Contrast")));
     }));
     on_key("2", when_playing(|s| {
         let next = s.options.get_untracked().contrast + 1;
         s.set_eq("contrast", next);
-        s.show_toast(format!("Contrast: {next}"));
+        s.show_toast(format!("{}: {next}", s.t_now("Contrast")));
     }));
     on_key("3", when_playing(|s| {
         let next = s.options.get_untracked().brightness - 1;
         s.set_eq("brightness", next);
-        s.show_toast(format!("Brightness: {next}"));
+        s.show_toast(format!("{}: {next}", s.t_now("Brightness")));
     }));
     on_key("4", when_playing(|s| {
         let next = s.options.get_untracked().brightness + 1;
         s.set_eq("brightness", next);
-        s.show_toast(format!("Brightness: {next}"));
+        s.show_toast(format!("{}: {next}", s.t_now("Brightness")));
     }));
     on_key("5", when_playing(|s| {
         let next = s.options.get_untracked().gamma - 1;
         s.set_eq("gamma", next);
-        s.show_toast(format!("Gamma: {next}"));
+        s.show_toast(format!("{}: {next}", s.t_now("Gamma")));
     }));
     on_key("6", when_playing(|s| {
         let next = s.options.get_untracked().gamma + 1;
         s.set_eq("gamma", next);
-        s.show_toast(format!("Gamma: {next}"));
+        s.show_toast(format!("{}: {next}", s.t_now("Gamma")));
     }));
     on_key("7", when_playing(|s| {
         let next = s.options.get_untracked().saturation - 1;
         s.set_eq("saturation", next);
-        s.show_toast(format!("Saturation: {next}"));
+        s.show_toast(format!("{}: {next}", s.t_now("Saturation")));
     }));
     on_key("8", when_playing(|s| {
         let next = s.options.get_untracked().saturation + 1;
         s.set_eq("saturation", next);
-        s.show_toast(format!("Saturation: {next}"));
+        s.show_toast(format!("{}: {next}", s.t_now("Saturation")));
     }));
 }

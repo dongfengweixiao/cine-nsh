@@ -72,9 +72,9 @@ fn bottom_sheet_shell(state: CineState, sheet: View) -> View {
         }))
 }
 
-fn modal_header(title: &'static str, subtitle: Option<String>, state: CineState) -> View {
+fn modal_header(title: impl Into<String>, subtitle: Option<String>, state: CineState) -> View {
     let mut title_col = view().flex().flex_col().gap(px(2.0)).child(
-        text(title)
+        text(title.into())
             .text_size(px(16.0))
             .font_weight(FontWeight::BOLD)
             .text_color(c_rgb(TEXT_PRIMARY)),
@@ -108,7 +108,7 @@ fn modal_header(title: &'static str, subtitle: Option<String>, state: CineState)
                 .justify_center()
                 .cursor_pointer()
                 .role(AccessibilityRole::Button)
-                .label("Close")
+                .label(state.t("Close"))
                 .on_press(move |_: &PressEvent| state.close_modal())
                 .child(icon(Icon::Close, 14.0)),
         )
@@ -132,8 +132,8 @@ fn dialog_card(width: f32, max_height: f32) -> View {
 
 fn open_url_dialog(state: CineState, append: bool) -> View {
     let url_value = signal(String::new());
-    let title = if append { "Add URL" } else { "Open URL" };
-    let action_label = if append { "Add" } else { "Open" };
+    let title = state.t(if append { "Add URL" } else { "Open URL" });
+    let action_label = state.t(if append { "Add" } else { "Open" });
 
     let submit = move || {
         let raw = url_value.get_untracked();
@@ -153,9 +153,11 @@ fn open_url_dialog(state: CineState, append: bool) -> View {
                 .flex_col()
                 .gap(px(14.0))
                 .child(
-                    text("Enter a video stream URL (HTTP/HTTPS, HLS, YouTube via yt-dlp, or local path):")
-                        .text_size(px(13.0))
-                        .text_color(c_rgb(TEXT_SECONDARY)),
+                    text(state.t(
+                        "Enter a video stream URL (HTTP/HTTPS, HLS, YouTube via yt-dlp, or local path):",
+                    ))
+                    .text_size(px(13.0))
+                    .text_color(c_rgb(TEXT_SECONDARY)),
                 )
                 .child(
                     input()
@@ -181,7 +183,9 @@ fn open_url_dialog(state: CineState, append: bool) -> View {
                         .flex_row()
                         .justify_end()
                         .gap(px(10.0))
-                        .child(secondary_pill_button("Cancel", move || state.close_modal()))
+                        .child(secondary_pill_button(state.t("Cancel"), move || {
+                            state.close_modal();
+                        }))
                         .child(primary_pill_button(action_label, submit)),
                 ),
         )
@@ -220,7 +224,7 @@ fn playlist_item_icon(kind: PlaylistItemKind) -> (Icon, f32) {
 
 fn sheet_header_icon_btn(
     which: Icon,
-    label: &'static str,
+    label: impl Into<String>,
     active: impl IntoReactive<bool>,
     on_click: impl Fn() + 'static,
 ) -> View {
@@ -243,7 +247,7 @@ fn sheet_header_icon_btn(
         .justify_center()
         .cursor_pointer()
         .role(AccessibilityRole::Button)
-        .label(label)
+        .label(label.into())
         .on_press(move |_: &PressEvent| on_click())
         .child(icon(which, 16.0))
 }
@@ -284,7 +288,7 @@ fn playlist_sheet(state: CineState) -> View {
                         .gap(px(4.0))
                         .child(sheet_header_icon_btn(
                             Icon::ListAdd,
-                            "Add",
+                            state.t("Add"),
                             move || state.playlist_add_menu_open.get(),
                             move || {
                                 state.playlist_row_menu.set(None);
@@ -293,18 +297,23 @@ fn playlist_sheet(state: CineState) -> View {
                         ))
                         .child(sheet_header_icon_btn(
                             Icon::Search,
-                            "Search",
+                            state.t("Search"),
                             move || state.playlist_search_open.get(),
                             move || state.toggle_playlist_search(),
                         ))
                         .child(
-                            sheet_header_icon_btn(Icon::Save, "Save Playlist", false, move || {
-                                if !state.playlist.get_untracked().is_empty() {
-                                    state.playlist_add_menu_open.set(false);
-                                    state.playlist_row_menu.set(None);
-                                    state.prompt_save_playlist();
-                                }
-                            })
+                            sheet_header_icon_btn(
+                                Icon::Save,
+                                state.t("Save Playlist"),
+                                false,
+                                move || {
+                                    if !state.playlist.get_untracked().is_empty() {
+                                        state.playlist_add_menu_open.set(false);
+                                        state.playlist_row_menu.set(None);
+                                        state.prompt_save_playlist();
+                                    }
+                                },
+                            )
                             .opacity(move || {
                                 if state.playlist.get().is_empty() {
                                     0.38_f32
@@ -324,7 +333,7 @@ fn playlist_sheet(state: CineState) -> View {
                         .justify_center()
                         .gap(px(1.0))
                         .child(
-                            text("Playlist")
+                            text(move || state.t("Playlist"))
                                 .text_size(px(15.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(c_rgb(TEXT_PRIMARY)),
@@ -338,11 +347,7 @@ fn playlist_sheet(state: CineState) -> View {
                                 } else {
                                     filter_playlist_items(&items, &query).len()
                                 };
-                                if count == 1 {
-                                    "1 item".to_owned()
-                                } else {
-                                    format!("{count} items")
-                                }
+                                state.tn_count("{n} item", "{n} items", count)
                             })
                             .text_size(px(11.0))
                             .text_color(c_rgb(TEXT_SECONDARY)),
@@ -369,7 +374,7 @@ fn playlist_sheet(state: CineState) -> View {
                                 .justify_center()
                                 .cursor_pointer()
                                 .role(AccessibilityRole::Button)
-                                .label("Close")
+                                .label(state.t("Close"))
                                 .on_press(move |_: &PressEvent| state.close_modal())
                                 .child(icon(Icon::Close, 14.0)),
                         ),
@@ -409,8 +414,8 @@ fn playlist_sheet(state: CineState) -> View {
                                     .bg(c_rgba(0x000000, 0.0))
                                     .text_color(c_rgb(TEXT_PRIMARY))
                                     .text_size(px(13.0))
-                                    .label("Search playlist")
-                                    .placeholder("Search…")
+                                    .label(state.t("Search playlist"))
+                                    .placeholder(format!("{}…", state.t("Search")))
                                     .placeholder_color(c_rgb(TEXT_MUTED))
                                     .value(state.playlist_search)
                                     .on_change(move |q: &str| {
@@ -430,7 +435,7 @@ fn playlist_sheet(state: CineState) -> View {
                                         .justify_center()
                                         .cursor_pointer()
                                         .role(AccessibilityRole::Button)
-                                        .label("Clear Search")
+                                        .label(state.t("Clear Search"))
                                         .on_press(move |_: &PressEvent| {
                                             state.playlist_search.set(String::new());
                                         })
@@ -468,11 +473,11 @@ fn playlist_sheet(state: CineState) -> View {
                                 .justify_center()
                                 .gap(px(6.0))
                                 .child(
-                                    text(if total == 0 {
+                                    text(state.t(if total == 0 {
                                         "Playlist is empty"
                                     } else {
                                         "No Results Found"
-                                    })
+                                    }))
                                     .text_size(px(16.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(c_rgb(TEXT_SECONDARY)),
@@ -499,7 +504,8 @@ fn playlist_sheet(state: CineState) -> View {
                             let (kind_icon, kind_opacity) = playlist_item_icon(kind);
                             let parent_hint = parent_dir_label(&item.filename);
                             let path_clone = item.filename.clone();
-                            let row_actions_label = format!("Item Actions: {}", item.title);
+                            let row_actions_label =
+                                format!("{}: {}", state.t("Item Actions"), item.title);
                             let row_menu_open = open_row_menu == Some(idx);
 
                             let base_bg = if is_playing {
@@ -678,21 +684,21 @@ fn playlist_sheet(state: CineState) -> View {
 
                                 if idx > 0 {
                                     ctx_bar = ctx_bar.child(row_ctx_chip(
-                                        "Move Up",
+                                        state.t("Move Up"),
                                         false,
                                         move || state.playlist_move_to_slot(idx, idx - 1),
                                     ));
                                 }
                                 if idx + 1 < total {
                                     ctx_bar = ctx_bar.child(row_ctx_chip(
-                                        "Move Down",
+                                        state.t("Move Down"),
                                         false,
                                         move || state.playlist_move_to_slot(idx, idx + 1),
                                     ));
                                 }
                                 if is_local {
                                     ctx_bar = ctx_bar.child(row_ctx_chip(
-                                        "Open Item Location",
+                                        state.t("Open Item Location"),
                                         false,
                                         move || {
                                             state.playlist_row_menu.set(None);
@@ -701,7 +707,7 @@ fn playlist_sheet(state: CineState) -> View {
                                     ));
                                 }
                                 ctx_bar = ctx_bar.child(row_ctx_chip(
-                                    "Remove from Playlist",
+                                    state.t("Remove from Playlist"),
                                     true,
                                     move || state.playlist_remove(idx),
                                 ));
@@ -724,9 +730,9 @@ fn playlist_sheet(state: CineState) -> View {
                     .left(px(12.0))
                     .z_index(20)
                     .child(
-                        popover_card(224.0)
+                        popover_card(236.0)
                             .child(menu_action_row(
-                                "Add Files",
+                                state.t("Add Files"),
                                 Some("Ctrl+Shift+O"),
                                 false,
                                 move || {
@@ -735,7 +741,7 @@ fn playlist_sheet(state: CineState) -> View {
                                 },
                             ))
                             .child(menu_action_row(
-                                "Add Folder",
+                                state.t("Add Folder"),
                                 Some("Ctrl+Shift+I"),
                                 false,
                                 move || {
@@ -744,7 +750,7 @@ fn playlist_sheet(state: CineState) -> View {
                                 },
                             ))
                             .child(menu_action_row(
-                                "Add URL",
+                                state.t("Add URL"),
                                 Some("Ctrl+Shift+U"),
                                 false,
                                 move || {
@@ -757,7 +763,8 @@ fn playlist_sheet(state: CineState) -> View {
         ))
 }
 
-fn row_ctx_chip(label: &'static str, destructive: bool, on_click: impl Fn() + 'static) -> View {
+fn row_ctx_chip(label: impl Into<String>, destructive: bool, on_click: impl Fn() + 'static) -> View {
+    let label_str = label.into();
     view()
         .px(px(10.0))
         .py(px(5.0))
@@ -776,10 +783,10 @@ fn row_ctx_chip(label: &'static str, destructive: bool, on_click: impl Fn() + 's
         })
         .cursor_pointer()
         .role(AccessibilityRole::Button)
-        .label(label)
+        .label(label_str.clone())
         .on_press(move |_: &PressEvent| on_click())
         .child(
-            text(label)
+            text(label_str)
                 .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if destructive {
@@ -811,7 +818,7 @@ fn history_dialog(state: CineState) -> View {
                         .items_center()
                         .gap(px(10.0))
                         .child(
-                            text("Watch History")
+                            text(state.t("Watch History"))
                                 .text_size(px(16.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(c_rgb(TEXT_PRIMARY)),
@@ -819,6 +826,7 @@ fn history_dialog(state: CineState) -> View {
                         .child(when(
                             move || !state.history_groups.get().is_empty(),
                             move || {
+                                let clear_lbl = state.t("Clear All");
                                 view()
                                     .px(px(10.0))
                                     .py(px(4.0))
@@ -827,10 +835,10 @@ fn history_dialog(state: CineState) -> View {
                                     .hover(|s| s.bg(c_rgba(DESTRUCTIVE_HOVER, 0.35)))
                                     .cursor_pointer()
                                     .role(AccessibilityRole::Button)
-                                    .label("Clear All")
+                                    .label(clear_lbl.clone())
                                     .on_press(move |_: &PressEvent| state.clear_all_history())
                                     .child(
-                                        text("Clear All")
+                                        text(clear_lbl)
                                             .text_size(px(12.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(c_rgb(0xFF7B80)),
@@ -850,7 +858,7 @@ fn history_dialog(state: CineState) -> View {
                         .justify_center()
                         .cursor_pointer()
                         .role(AccessibilityRole::Button)
-                        .label("Close")
+                        .label(state.t("Close"))
                         .on_press(move |_: &PressEvent| state.close_modal())
                         .child(icon(Icon::Close, 14.0)),
                 ),
@@ -877,7 +885,7 @@ fn history_dialog(state: CineState) -> View {
                                 .gap(px(10.0))
                                 .child(icon(Icon::History, 40.0))
                                 .child(
-                                    text("No Watch History")
+                                    text(state.t("No Watch History"))
                                         .text_size(px(14.0))
                                         .text_color(c_rgb(TEXT_MUTED)),
                                 )
@@ -957,13 +965,13 @@ fn history_dialog(state: CineState) -> View {
                                 if local {
                                     btns = btns.child(small_icon_btn(
                                         Icon::Folder,
-                                        "Open Item Location",
+                                        state.t("Open Item Location"),
                                         move || state.reveal_file(reveal_p.clone()),
                                     ));
                                 }
                                 btns = btns.child(small_icon_btn(
                                     Icon::Trash,
-                                    "Remove from History",
+                                    state.t("Remove from History"),
                                     move || state.remove_history_item(&rm_path, rm_time),
                                 ));
                                 row = row.child(btns);
@@ -980,7 +988,7 @@ fn history_dialog(state: CineState) -> View {
                                     .flex()
                                     .justify_center()
                                     .pt(px(6.0))
-                                    .child(secondary_pill_button("Load All", move || {
+                                    .child(secondary_pill_button(state.t("Load All"), move || {
                                         state.history_show_all.set(true);
                                     })),
                             );
@@ -999,10 +1007,11 @@ fn preferences_dialog(state: CineState) -> View {
     let audio_lang_sig = signal(state.settings.get_untracked().audio_languages);
     let sub_color_sig = signal(state.settings.get_untracked().subtitle_color);
     let sub_font_sig = signal(state.settings.get_untracked().subtitle_font);
+    let lang_example = state.t("Example: en,es,pt");
 
     dialog_card(540.0, 560.0)
         .h(move || px((window().height.0 - 64.0).clamp(260.0, 560.0)))
-        .child(modal_header("Preferences", None, state))
+        .child(modal_header(state.t("Preferences"), None, state))
         .child(separator_line())
         .child(
             scroll().flex_1().child(
@@ -1014,59 +1023,65 @@ fn preferences_dialog(state: CineState) -> View {
                     .gap(px(14.0))
                     // Playback group
                     .child(pref_section(
-                        "Playback & Window",
+                        state.t("Playback & Window"),
                         view()
                             .w_full()
                             .flex()
                             .flex_col()
                             .gap(px(2.0))
                             .child(pref_switch_row(
-                                "Hardware Acceleration",
-                                Some("Use GPU for video decoding when available"),
+                                state.t("Hardware Acceleration"),
+                                Some(state.t("Use GPU for video decoding when available")),
                                 move || state.settings.get().hwdec,
                                 move |v| state.update_settings(|s| s.hwdec = v),
                             ))
                             .child(pref_switch_row(
-                                "Graphics Offload",
-                                Some("Reduces resource usage; disable if you encounter issues"),
+                                state.t("Graphics Offload"),
+                                Some(state.t(
+                                    "Reduces resource usage; disable if you encounter playback issues",
+                                )),
                                 move || state.settings.get().graphics_offload,
                                 move |v| state.update_settings(|s| s.graphics_offload = v),
                             ))
                             .child(pref_switch_row(
-                                "Normalize Volume",
-                                Some("Apply EBU R128 loudness normalization filter"),
+                                state.t("Normalize Volume"),
+                                Some(state.t("Apply EBU R128 loudness normalization filter")),
                                 move || state.settings.get().normalize_volume,
                                 move |v| state.update_settings(|s| s.normalize_volume = v),
                             ))
                             .child(pref_switch_row(
-                                "Auto Window Resize",
-                                Some("Adapt window size when changing videos"),
+                                state.t("Auto Window Resize"),
+                                Some(state.t("Adapt window size when changing videos")),
                                 move || state.settings.get().auto_window_resize,
                                 move |v| state.update_settings(|s| s.auto_window_resize = v),
                             ))
                             .child(pref_switch_row(
-                                "Restore Saved Session",
-                                Some("Pick up where you left off after saving from the menu"),
+                                state.t("Restore Saved Session"),
+                                Some(state.t(
+                                    "Pick up where you left off after saving from the menu",
+                                )),
                                 move || state.settings.get().save_session,
                                 move |v| state.update_settings(|s| s.save_session = v),
                             ))
                             .child(pref_switch_row(
-                                "Save Video Position on Close",
-                                Some("Also save options like brightness, subtitle delay, etc."),
+                                state.t("Save Video Position on Close"),
+                                Some(state.t(
+                                    "Also save options like brightness, subtitle delay, etc.",
+                                )),
                                 move || state.settings.get().save_video_position,
                                 move |v| state.update_settings(|s| s.save_video_position = v),
                             )),
                     ))
                     // Subtitles group
                     .child(pref_section(
-                        "Subtitles",
+                        state.t("Subtitles"),
                         view()
                             .w_full()
                             .flex()
                             .flex_col()
                             .gap(px(8.0))
                             .child(pref_text_row(
-                                "Subtitle Font",
+                                state.t("Subtitle Font"),
                                 "Adwaita Sans SemiBold",
                                 sub_font_sig,
                                 move |val| {
@@ -1075,7 +1090,7 @@ fn preferences_dialog(state: CineState) -> View {
                                 },
                             ))
                             .child(pref_text_row(
-                                "Subtitle Color",
+                                state.t("Subtitle Color"),
                                 "#ebebeb",
                                 sub_color_sig,
                                 move |val| {
@@ -1084,7 +1099,8 @@ fn preferences_dialog(state: CineState) -> View {
                                 },
                             ))
                             .child(pref_stepper_row(
-                                "Subtitle Scale",
+                                state,
+                                state.t("Subtitle Scale"),
                                 move || format!("{:.2}", state.settings.get().subtitle_scale),
                                 move || {
                                     state.update_settings(|s| {
@@ -1098,7 +1114,7 @@ fn preferences_dialog(state: CineState) -> View {
                                 },
                             ))
                             .child(pref_switch_row(
-                                "Subtitle Background Box",
+                                state.t("Subtitle Background"),
                                 None,
                                 move || state.settings.get().subtitle_bg,
                                 move |v| state.update_settings(|s| s.subtitle_bg = v),
@@ -1106,22 +1122,22 @@ fn preferences_dialog(state: CineState) -> View {
                     ))
                     // Mouse actions group
                     .child(pref_section(
-                        "Mouse Click Actions",
+                        state.t("Mouse Click Actions"),
                         view()
                             .w_full()
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
                             .child(pref_cycle_row(
-                                "Primary Click",
-                                move || state.settings.get().left_click.label().to_owned(),
+                                state.t("Primary Click"),
+                                move || state.t(state.settings.get().left_click.label()),
                                 move || {
                                     state.update_settings(|s| s.left_click = s.left_click.next());
                                 },
                             ))
                             .child(pref_cycle_row(
-                                "Secondary Click",
-                                move || state.settings.get().right_click.label().to_owned(),
+                                state.t("Secondary Click"),
+                                move || state.t(state.settings.get().right_click.label()),
                                 move || {
                                     state.update_settings(|s| s.right_click = s.right_click.next());
                                 },
@@ -1129,15 +1145,15 @@ fn preferences_dialog(state: CineState) -> View {
                     ))
                     // Languages group
                     .child(pref_section(
-                        "Preferred Languages",
+                        state.t("Preferred Languages"),
                         view()
                             .w_full()
                             .flex()
                             .flex_col()
                             .gap(px(8.0))
                             .child(pref_text_row(
-                                "Subtitle Languages",
-                                "en,zh,ja",
+                                state.t("Preferred Subtitle Languages"),
+                                lang_example.clone(),
                                 sub_lang_sig,
                                 move |val| {
                                     sub_lang_sig.set(val.clone());
@@ -1145,8 +1161,8 @@ fn preferences_dialog(state: CineState) -> View {
                                 },
                             ))
                             .child(pref_text_row(
-                                "Audio Languages",
-                                "en,zh,ja",
+                                state.t("Preferred Audio Languages"),
+                                lang_example,
                                 audio_lang_sig,
                                 move |val| {
                                     audio_lang_sig.set(val.clone());
@@ -1155,7 +1171,8 @@ fn preferences_dialog(state: CineState) -> View {
                             )),
                     ))
                     // Config folder button
-                    .child(
+                    .child({
+                        let cfg_label = state.t("Open Config Folder");
                         view()
                             .w_full()
                             .px(px(14.0))
@@ -1169,10 +1186,10 @@ fn preferences_dialog(state: CineState) -> View {
                             .justify_between()
                             .cursor_pointer()
                             .role(AccessibilityRole::Button)
-                            .label("Open Config Folder")
+                            .label(cfg_label.clone())
                             .on_press(move |_: &PressEvent| state.open_config_folder())
                             .child(
-                                text("Open Config Folder")
+                                text(cfg_label)
                                     .text_size(px(13.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(c_rgb(TEXT_PRIMARY)),
@@ -1181,20 +1198,20 @@ fn preferences_dialog(state: CineState) -> View {
                                 text("›")
                                     .text_size(px(16.0))
                                     .text_color(c_rgb(TEXT_SECONDARY)),
-                            ),
-                    ),
+                            )
+                    }),
             ),
         )
 }
 
-fn pref_section(title: &'static str, content: View) -> View {
+fn pref_section(title: impl Into<String>, content: View) -> View {
     view()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(6.0))
         .child(
-            text(title)
+            text(title.into())
                 .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c_rgb(TEXT_SECONDARY)),
@@ -1210,18 +1227,19 @@ fn pref_section(title: &'static str, content: View) -> View {
 }
 
 fn pref_switch_row(
-    title: &'static str,
-    subtitle: Option<&'static str>,
+    title: impl Into<String>,
+    subtitle: Option<String>,
     checked: impl Fn() -> bool + Copy + 'static,
     on_toggle: impl Fn(bool) + 'static,
 ) -> View {
+    let title_str = title.into();
     let mut left = view()
         .flex_1()
         .flex()
         .flex_col()
         .gap(px(2.0))
         .child(
-            text(title)
+            text(title_str.clone())
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c_rgb(TEXT_PRIMARY)),
@@ -1246,7 +1264,7 @@ fn pref_switch_row(
         .child(
             switch()
                 .checked(checked)
-                .accessibility_label(Some(SharedString::from(title)))
+                .accessibility_label(Some(SharedString::from(title_str)))
                 .track_class(Some(SharedString::from(
                     "w-11 h-6 p-0.5 rounded-full flex items-center cursor-pointer bg-white/20 checked:bg-[#3584e4]",
                 )))
@@ -1258,8 +1276,8 @@ fn pref_switch_row(
 }
 
 fn pref_text_row(
-    title: &'static str,
-    placeholder: &'static str,
+    title: impl Into<String>,
+    placeholder: impl Into<String>,
     val: Signal<String>,
     on_change: impl Fn(String) + 'static,
 ) -> View {
@@ -1271,7 +1289,7 @@ fn pref_text_row(
         .justify_between()
         .gap(px(12.0))
         .child(
-            text(title)
+            text(title.into())
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c_rgb(TEXT_PRIMARY)),
@@ -1287,7 +1305,7 @@ fn pref_text_row(
                 .border_color(c_rgba(0xFFFFFF, 0.12))
                 .text_color(c_rgb(TEXT_PRIMARY))
                 .text_size(px(12.0))
-                .placeholder(placeholder)
+                .placeholder(placeholder.into())
                 .placeholder_color(c_rgb(TEXT_MUTED))
                 .value(val)
                 .on_change(move |v: &str| on_change(v.to_owned())),
@@ -1295,7 +1313,8 @@ fn pref_text_row(
 }
 
 fn pref_stepper_row(
-    title: &'static str,
+    state: CineState,
+    title: impl Into<String>,
     value_text: impl Fn() -> String + 'static,
     on_dec: impl Fn() + 'static,
     on_inc: impl Fn() + 'static,
@@ -1308,7 +1327,7 @@ fn pref_stepper_row(
         .items_center()
         .justify_between()
         .child(
-            text(title)
+            text(title.into())
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c_rgb(TEXT_PRIMARY)),
@@ -1319,22 +1338,23 @@ fn pref_stepper_row(
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .child(small_action_btn("−", "Decrease", on_dec))
+                .child(small_action_btn("−", state.t("Decrease"), on_dec))
                 .child(
                     text(value_text)
                         .w(px(42.0))
                         .text_size(px(12.0))
                         .text_color(c_rgb(TEXT_PRIMARY)),
                 )
-                .child(small_action_btn("+", "Increase", on_inc)),
+                .child(small_action_btn("+", state.t("Increase"), on_inc)),
         )
 }
 
 fn pref_cycle_row(
-    title: &'static str,
+    title: impl Into<String>,
     label: impl Fn() -> String + 'static,
     on_cycle: impl Fn() + 'static,
 ) -> View {
+    let title_str = title.into();
     view()
         .w_full()
         .py(px(4.0))
@@ -1343,7 +1363,7 @@ fn pref_cycle_row(
         .items_center()
         .justify_between()
         .child(
-            text(title)
+            text(title_str.clone())
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c_rgb(TEXT_PRIMARY)),
@@ -1357,7 +1377,7 @@ fn pref_cycle_row(
                 .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
                 .cursor_pointer()
                 .role(AccessibilityRole::Button)
-                .label(title)
+                .label(title_str)
                 .on_press(move |_: &PressEvent| on_cycle())
                 .child(
                     text(label)
@@ -1396,7 +1416,7 @@ fn shortcuts_dialog(state: CineState) -> View {
                     .items_center()
                     .justify_between()
                     .child(
-                        text(*desc)
+                        text(state.t(desc))
                             .text_size(px(13.0))
                             .text_color(c_rgb(TEXT_PRIMARY)),
                     )
@@ -1423,7 +1443,7 @@ fn shortcuts_dialog(state: CineState) -> View {
                 .flex_col()
                 .gap(px(6.0))
                 .child(
-                    text(sec.title)
+                    text(state.t(sec.title))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c_rgb(TEXT_SECONDARY)),
@@ -1434,7 +1454,7 @@ fn shortcuts_dialog(state: CineState) -> View {
 
     dialog_card(540.0, 540.0)
         .h(move || px((window().height.0 - 64.0).clamp(260.0, 540.0)))
-        .child(modal_header("Keyboard Shortcuts", None, state))
+        .child(modal_header(state.t("Keyboard Shortcuts"), None, state))
         .child(separator_line())
         .child(scroll().flex_1().child(content))
 }
@@ -1443,7 +1463,7 @@ fn shortcuts_dialog(state: CineState) -> View {
 
 fn about_dialog(state: CineState) -> View {
     dialog_card(400.0, 360.0)
-        .child(modal_header("About Cine", None, state))
+        .child(modal_header(state.t("About Cine"), None, state))
         .child(separator_line())
         .child(
             view()
@@ -1461,14 +1481,16 @@ fn about_dialog(state: CineState) -> View {
                         .text_color(c_rgb(TEXT_PRIMARY)),
                 )
                 .child(
-                    text("Rust + NSH (Native Shell) + libmpv")
+                    text(state.t("Rust + NSH (Native Shell) + libmpv"))
                         .text_size(px(13.0))
                         .text_color(c_rgb(ACCENT)),
                 )
                 .child(
-                    text("Clean, distraction-free video player powered by libmpv OpenGL rendering inside a native Rust NSH shell.")
-                        .text_size(px(12.0))
-                        .text_color(c_rgb(TEXT_SECONDARY)),
+                    text(state.t(
+                        "Clean, distraction-free video player powered by libmpv OpenGL rendering inside a native Rust NSH shell.",
+                    ))
+                    .text_size(px(12.0))
+                    .text_color(c_rgb(TEXT_SECONDARY)),
                 )
                 .child(
                     text("Version 0.1.0 · GPL-3.0-or-later")
@@ -1482,7 +1504,7 @@ fn about_dialog(state: CineState) -> View {
 
 fn small_action_btn(
     text_label: &'static str,
-    a11y: &'static str,
+    a11y: impl Into<String>,
     on_click: impl Fn() + 'static,
 ) -> View {
     view()
@@ -1496,7 +1518,7 @@ fn small_action_btn(
         .justify_center()
         .cursor_pointer()
         .role(AccessibilityRole::Button)
-        .label(a11y)
+        .label(a11y.into())
         .on_press(move |_: &PressEvent| on_click())
         .child(
             text(text_label)
@@ -1506,7 +1528,11 @@ fn small_action_btn(
         )
 }
 
-fn small_icon_btn(which: Icon, a11y: &'static str, on_click: impl Fn() + 'static) -> View {
+fn small_icon_btn(
+    which: Icon,
+    a11y: impl Into<String>,
+    on_click: impl Fn() + 'static,
+) -> View {
     view()
         .w(px(26.0))
         .h(px(26.0))
@@ -1518,7 +1544,7 @@ fn small_icon_btn(which: Icon, a11y: &'static str, on_click: impl Fn() + 'static
         .justify_center()
         .cursor_pointer()
         .role(AccessibilityRole::Button)
-        .label(a11y)
+        .label(a11y.into())
         .on_press(move |_: &PressEvent| on_click())
         .child(icon(which, 13.0))
 }

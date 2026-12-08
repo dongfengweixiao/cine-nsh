@@ -11,11 +11,14 @@ use nsh_core::{
 };
 use serde_json::json;
 
-use crate::config::{
-    ASPECT_LABELS, ASPECT_RATIOS, AUDIO_EXTS, CinePaths, CineSettings, HistoryDayGroup, LoopMode,
-    PLAYLIST_EXTS, SUB_EXTS, VIDEO_EXTS, clear_watch_history, display_title_for_path,
-    is_audio_file, is_subtitle_file, load_watch_history, remove_watch_history_entry,
-    resolve_lang_name, strip_file_uri,
+use crate::{
+    config::{
+        ASPECT_LABELS, ASPECT_RATIOS, AUDIO_EXTS, CinePaths, CineSettings, HistoryDayGroup,
+        LoopMode, PLAYLIST_EXTS, SUB_EXTS, VIDEO_EXTS, clear_watch_history, display_title_for_path,
+        is_audio_file, is_subtitle_file, load_watch_history, remove_watch_history_entry,
+        resolve_lang_name, strip_file_uri,
+    },
+    i18n,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,15 +35,15 @@ pub struct TrackInfo {
 }
 
 impl TrackInfo {
-    pub fn display_label(&self) -> String {
+    pub fn display_label(&self, lang: &str) -> String {
         let mut parts = Vec::new();
         if let Some(t) = self.title.as_deref().filter(|s| !s.trim().is_empty()) {
             parts.push(t.to_owned());
         }
-        if let Some(lang) = self.lang.as_deref().filter(|s| !s.trim().is_empty()) {
-            let resolved = resolve_lang_name(Some(lang))
+        if let Some(code) = self.lang.as_deref().filter(|s| !s.trim().is_empty()) {
+            let resolved = resolve_lang_name(Some(code))
                 .map(ToOwned::to_owned)
-                .unwrap_or_else(|| lang.to_uppercase());
+                .unwrap_or_else(|| code.to_uppercase());
             if !parts
                 .iter()
                 .any(|p| p.eq_ignore_ascii_case(&resolved))
@@ -49,7 +52,7 @@ impl TrackInfo {
             }
         }
         if parts.is_empty() {
-            parts.push(format!("Track {}", self.id));
+            parts.push(format!("{} {}", i18n::translate(lang, "Track"), self.id));
         }
         if let Some(codec) = self.codec.as_deref().filter(|s| !s.trim().is_empty()) {
             parts.push(format!("[{}]", codec.to_uppercase()));
@@ -168,6 +171,7 @@ pub struct CineState {
     pub mpv_ref: ElementRef,
     pub paths: Stored<CinePaths>,
     pub win_ref: Stored<WindowRef>,
+    pub lang: Signal<&'static str>,
 
     // Playback
     pub idle: Signal<bool>,
@@ -249,11 +253,20 @@ impl CineState {
         let initial_loop = initial_settings.loop_state;
         let initial_remaining = initial_settings.show_remaining;
         let win = current_window();
+        let initial_lang = i18n::resolve_lang_from_nsh(locale_settings(), locale());
+        let lang = signal(initial_lang);
+        effect(move || {
+            let resolved = i18n::resolve_lang_from_nsh(locale_settings(), locale());
+            if lang.get_untracked() != resolved {
+                lang.set(resolved);
+            }
+        });
 
         Self {
             mpv_ref: element_ref(),
             paths: stored(paths),
             win_ref: stored(win),
+            lang,
 
             idle: signal(true),
             paused: signal(false),
@@ -318,6 +331,18 @@ impl CineState {
             playlist_drag_from: signal(None),
             playlist_drag_over: signal(None),
         }
+    }
+
+    pub fn t(&self, msgid: &str) -> String {
+        i18n::translate(self.lang.get(), msgid)
+    }
+
+    pub fn t_now(&self, msgid: &str) -> String {
+        i18n::translate(self.lang.get_untracked(), msgid)
+    }
+
+    pub fn tn_count(&self, singular: &str, plural: &str, n: usize) -> String {
+        i18n::format_count(self.lang.get(), singular, plural, n)
     }
 
     pub fn send_mpv(&self, name: &str, args: JsonValue) {
@@ -472,7 +497,7 @@ impl CineState {
     pub fn add_volume(&self, delta: f64) {
         let next = (self.volume.get_untracked() + delta).clamp(0.0, 150.0);
         self.set_volume(next);
-        self.show_toast(format!("Volume: {}%", next.round() as i32));
+        self.show_toast(format!("{}: {}%", self.t_now("Volume"), next.round() as i32));
     }
 
     pub fn toggle_mute(&self) {
@@ -544,7 +569,7 @@ impl CineState {
         let next = !self.shuffle.get_untracked();
         self.shuffle.set(next);
         self.send_mpv("playlist_shuffle", json!({ "enabled": next }));
-        self.show_toast(if next { "Shuffle On" } else { "Shuffle Off" });
+        self.show_toast(self.t_now(if next { "Shuffle On" } else { "Shuffle Off" }));
     }
 
     pub fn cycle_loop(&self) {
@@ -557,7 +582,11 @@ impl CineState {
         };
         self.send_mpv("set_loop", json!({ "mode": mode_str }));
         self.update_settings(|s| s.loop_state = next);
-        self.show_toast(format!("Loop: {}", next.label()));
+        self.show_toast(format!(
+            "{}: {}",
+            self.t_now("Loop"),
+            self.t_now(next.label())
+        ));
     }
 
     pub fn toggle_ab_loop(&self) {
@@ -597,7 +626,7 @@ impl CineState {
         }
         if is_subtitle_file(&clean) && !self.idle.get_untracked() {
             self.send_mpv("add_sub", json!({ "path": clean }));
-            self.show_toast("Subtitle Track Added");
+            self.show_toast(self.t_now("Subtitle Track Added"));
             return;
         }
         let mode = if append { "append-play" } else { "replace" };
@@ -630,7 +659,7 @@ impl CineState {
         }
         for sub in subs {
             self.send_mpv("add_sub", json!({ "path": sub }));
-            self.show_toast("Subtitle Track Added");
+            self.show_toast(self.t_now("Subtitle Track Added"));
         }
     }
 
@@ -639,6 +668,8 @@ impl CineState {
     pub fn prompt_open_files(&self, append: bool) {
         self.close_popups();
         let state = *self;
+        let title = self.t_now(if append { "Add Files" } else { "Open Files" });
+        let filter_name = self.t_now("Media Files");
         spawn(async move {
             let mut all_exts: Vec<&str> = Vec::new();
             all_exts.extend_from_slice(VIDEO_EXTS);
@@ -647,8 +678,8 @@ impl CineState {
 
             let dlg = OpenDialog::files()
                 .multiple(true)
-                .title(if append { "Add Files" } else { "Open Files" })
-                .filter(FileFilter::new("Media Files", all_exts));
+                .title(title)
+                .filter(FileFilter::new(filter_name, all_exts));
 
             if let Ok(Some(paths)) = pick_paths(dlg).await
                 && !paths.is_empty()
@@ -665,9 +696,9 @@ impl CineState {
     pub fn prompt_open_folder(&self, append: bool) {
         self.close_popups();
         let state = *self;
+        let title = self.t_now(if append { "Add Folder" } else { "Open Folder" });
         spawn(async move {
-            let dlg = OpenDialog::folders()
-                .title(if append { "Add Folder" } else { "Open Folder" });
+            let dlg = OpenDialog::folders().title(title);
             if let Ok(Some(paths)) = pick_paths(dlg).await
                 && !paths.is_empty()
             {
@@ -683,11 +714,13 @@ impl CineState {
     pub fn prompt_add_subtitle(&self) {
         self.close_popups();
         let state = *self;
+        let title = self.t_now("Add Subtitle Track");
+        let filter_name = self.t_now("Subtitles");
         spawn(async move {
             let dlg = OpenDialog::files()
                 .multiple(true)
-                .title("Add Subtitle Track")
-                .filter(FileFilter::new("Subtitles", SUB_EXTS.iter().copied()));
+                .title(title)
+                .filter(FileFilter::new(filter_name, SUB_EXTS.iter().copied()));
             if let Ok(Some(paths)) = pick_paths(dlg).await {
                 for p in paths {
                     state.send_mpv("add_sub", json!({ "path": p.to_string_lossy() }));
@@ -699,11 +732,13 @@ impl CineState {
     pub fn prompt_add_audio(&self) {
         self.close_popups();
         let state = *self;
+        let title = self.t_now("Add Audio Track");
+        let filter_name = self.t_now("Audio Files");
         spawn(async move {
             let dlg = OpenDialog::files()
                 .multiple(true)
-                .title("Add Audio Track")
-                .filter(FileFilter::new("Audio Files", AUDIO_EXTS.iter().copied()));
+                .title(title)
+                .filter(FileFilter::new(filter_name, AUDIO_EXTS.iter().copied()));
             if let Ok(Some(paths)) = pick_paths(dlg).await {
                 for p in paths {
                     state.send_mpv("add_audio", json!({ "path": p.to_string_lossy() }));
@@ -714,11 +749,14 @@ impl CineState {
 
     pub fn prompt_save_playlist(&self) {
         let state = *self;
+        let title = self.t_now("Save Playlist");
+        let default_name = format!("{}.m3u8", self.t_now("Playlist"));
+        let filter_name = self.t_now("M3U8 Playlist");
         spawn(async move {
             let dlg = SaveDialog::new()
-                .title("Save Playlist")
-                .file_name("Playlist.m3u8")
-                .filter(FileFilter::new("M3U8 Playlist", ["m3u8"]));
+                .title(title)
+                .file_name(default_name)
+                .filter(FileFilter::new(filter_name, ["m3u8"]));
             if let Ok(Some(dest)) = pick_save_path(dlg).await {
                 state.send_mpv("save_playlist", json!({ "dest": dest.to_string_lossy() }));
             }
@@ -840,7 +878,7 @@ impl CineState {
         self.options.set(VideoOptions::default());
         self.speed.set(1.0);
         self.send_mpv("reset_all_options", json!({}));
-        self.show_toast("Video Options Reset");
+        self.show_toast(self.t_now("Video Options Reset"));
     }
 
     // --- Settings & History ---------------------------------------------------------------
@@ -856,7 +894,8 @@ impl CineState {
 
     pub fn reload_history(&self) {
         let hist_path = self.paths.with(|p| p.watch_history_jsonl.clone());
-        let groups = load_watch_history(&hist_path);
+        let lang = self.lang.get_untracked();
+        let groups = load_watch_history(&hist_path, lang);
         self.history_groups.set(groups);
         self.history_show_all.set(false);
     }
@@ -872,7 +911,7 @@ impl CineState {
         let hist_path = self.paths.with(|p| p.watch_history_jsonl.clone());
         if clear_watch_history(&hist_path) {
             self.history_groups.set(Vec::new());
-            self.show_toast("Watch History Cleared");
+            self.show_toast(self.t_now("Watch History Cleared"));
         }
     }
 
@@ -1111,6 +1150,7 @@ impl CineState {
             }
             "chapter-list" => {
                 if let Some(arr) = value.as_array() {
+                    let chapter_word = self.t_now("Chapter");
                     let parsed: Vec<ChapterInfo> = arr
                         .iter()
                         .enumerate()
@@ -1121,7 +1161,7 @@ impl CineState {
                                 .and_then(|v| v.as_str())
                                 .filter(|s| !s.is_empty())
                                 .map(ToOwned::to_owned)
-                                .unwrap_or_else(|| format!("Chapter {}", i + 1)),
+                                .unwrap_or_else(|| format!("{chapter_word} {}", i + 1)),
                             time: item.get("time").and_then(|v| v.as_f64()).unwrap_or(0.0),
                         })
                         .collect();

@@ -54,7 +54,7 @@ pub fn options_panel(state: CineState) -> View {
                 .justify_center()
                 .cursor_pointer()
                 .role(AccessibilityRole::Button)
-                .label("Reset All")
+                .label(state.t("Reset All"))
                 .on_press(move |_: &PressEvent| {
                     state.options_dropdown.set(None);
                     if state.options.get_untracked().has_any_modified(state.speed.get_untracked()) {
@@ -62,7 +62,7 @@ pub fn options_panel(state: CineState) -> View {
                     }
                 })
                 .child(
-                    text("Reset All")
+                    text(move || state.t("Reset All"))
                         .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c_rgb(TEXT_PRIMARY)),
@@ -85,7 +85,14 @@ pub fn options_panel(state: CineState) -> View {
                         "Reset Aspect Ratio",
                         "Select Aspect Ratio",
                         move || state.options.get().aspect_idx != 0,
-                        move || ASPECT_LABELS[state.options.get().aspect_idx].to_owned(),
+                        move || {
+                            let idx = state.options.get().aspect_idx;
+                            if idx == 0 {
+                                state.t("Original")
+                            } else {
+                                ASPECT_LABELS[idx].to_owned()
+                            }
+                        },
                         move || state.options.get().aspect_idx,
                         move || state.set_aspect_idx(0),
                         move |idx| state.set_aspect_idx(idx),
@@ -104,7 +111,9 @@ pub fn options_panel(state: CineState) -> View {
                         move || {
                             let o = state.options.get();
                             if o.crop_idx == 0 && o.custom_crop {
-                                "Custom".to_owned()
+                                state.t("Custom")
+                            } else if o.crop_idx == 0 {
+                                state.t("Original")
                             } else {
                                 ASPECT_LABELS[o.crop_idx].to_owned()
                             }
@@ -115,6 +124,7 @@ pub fn options_panel(state: CineState) -> View {
                     ))
                     // Rotate
                     .child(action_pair_row(
+                        state,
                         "Rotate",
                         "Reset Rotation",
                         move || {
@@ -138,6 +148,7 @@ pub fn options_panel(state: CineState) -> View {
                     ))
                     // Flip
                     .child(action_pair_row(
+                        state,
                         "Flip",
                         "Reset Flip",
                         || None,
@@ -157,6 +168,7 @@ pub fn options_panel(state: CineState) -> View {
                     ))
                     // Zoom (-3.00 .. 3.00, step 0.05)
                     .child(stepper_row(
+                        state,
                         "Zoom",
                         "Reset Zoom",
                         "Decrease Zoom",
@@ -169,6 +181,7 @@ pub fn options_panel(state: CineState) -> View {
                     ))
                     // Contrast (-100 .. 100, step 1)
                     .child(stepper_row(
+                        state,
                         "Contrast",
                         "Reset Contrast",
                         "Decrease Contrast",
@@ -185,6 +198,7 @@ pub fn options_panel(state: CineState) -> View {
                     ))
                     // Brightness (-100 .. 100, step 1)
                     .child(stepper_row(
+                        state,
                         "Brightness",
                         "Reset Brightness",
                         "Decrease Brightness",
@@ -207,6 +221,7 @@ pub fn options_panel(state: CineState) -> View {
                     ))
                     // Gamma (-100 .. 100, step 1)
                     .child(stepper_row(
+                        state,
                         "Gamma",
                         "Reset Gamma",
                         "Decrease Gamma",
@@ -219,6 +234,7 @@ pub fn options_panel(state: CineState) -> View {
                     ))
                     // Saturation (-100 .. 100, step 1)
                     .child(stepper_row(
+                        state,
                         "Saturation",
                         "Reset Saturation",
                         "Decrease Saturation",
@@ -241,6 +257,7 @@ pub fn options_panel(state: CineState) -> View {
                     ))
                     // Hue (-100 .. 100, step 1)
                     .child(stepper_row(
+                        state,
                         "Hue",
                         "Reset Hue",
                         "Decrease Hue",
@@ -253,6 +270,7 @@ pub fn options_panel(state: CineState) -> View {
                     ))
                     // Subtitle Delay (-999.9 .. 999.9, step 0.1)
                     .child(stepper_row(
+                        state,
                         "Subtitle Delay",
                         "Reset Subtitle Delay",
                         "Decrease Subtitle Delay",
@@ -265,6 +283,7 @@ pub fn options_panel(state: CineState) -> View {
                     ))
                     // Audio Delay (-999.9 .. 999.9, step 0.1)
                     .child(stepper_row(
+                        state,
                         "Audio Delay",
                         "Reset Audio Delay",
                         "Decrease Audio Delay",
@@ -281,6 +300,7 @@ pub fn options_panel(state: CineState) -> View {
                     ))
                     // Playback Speed (0.25 .. 10.00, step 0.25)
                     .child(stepper_row(
+                        state,
                         "Playback Speed",
                         "Reset Playback Speed",
                         "Decrease Playback Speed",
@@ -296,7 +316,7 @@ pub fn options_panel(state: CineState) -> View {
 }
 
 fn reset_btn(
-    a11y_label: &'static str,
+    a11y_label: impl Into<String>,
     dirty: impl Fn() -> bool + Copy + 'static,
     on_reset: impl Fn() + 'static,
 ) -> View {
@@ -311,7 +331,7 @@ fn reset_btn(
         .opacity(move || if dirty() { 1.0_f32 } else { 0.35_f32 })
         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.12)))
         .role(AccessibilityRole::Button)
-        .label(a11y_label)
+        .label(a11y_label.into())
         .on_press(move |_: &PressEvent| {
             if dirty() {
                 on_reset();
@@ -322,7 +342,7 @@ fn reset_btn(
 
 fn spin_step_btn(
     glyph: &'static str,
-    a11y_label: &'static str,
+    a11y_label: impl Into<String>,
     on_click: impl Fn() + 'static,
 ) -> View {
     view()
@@ -337,7 +357,7 @@ fn spin_step_btn(
         .justify_center()
         .cursor_pointer()
         .role(AccessibilityRole::Button)
-        .label(a11y_label)
+        .label(a11y_label.into())
         .on_press(move |_: &PressEvent| on_click())
         .child(
             text(glyph)
@@ -379,9 +399,9 @@ fn dropdown_row(
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .child(reset_btn(reset_label, dirty, on_reset))
+                        .child(reset_btn(state.t(reset_label), dirty, on_reset))
                         .child(
-                            text(label)
+                            text(move || state.t(label))
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(c_rgb(TEXT_PRIMARY)),
@@ -407,7 +427,7 @@ fn dropdown_row(
                         .justify_between()
                         .cursor_pointer()
                         .role(AccessibilityRole::Button)
-                        .label(trigger_label)
+                        .label(state.t(trigger_label))
                         .on_press(move |_: &PressEvent| {
                             state.options_dropdown.update(|cur| {
                                 if *cur == Some(key) {
@@ -453,9 +473,15 @@ fn dropdown_row(
                     .on_press(|_: &PressEvent| {});
 
                 let cur = selected_idx();
+                let localized_label = state.t(label);
                 for (i, preset) in ASPECT_LABELS.iter().enumerate() {
                     let is_sel = cur == i;
-                    let a11y = format!("{label}: {preset}");
+                    let preset_text = if i == 0 {
+                        state.t("Original")
+                    } else {
+                        (*preset).to_owned()
+                    };
+                    let a11y = format!("{localized_label}: {preset_text}");
                     grid = grid.child(
                         view()
                             .px(px(10.0))
@@ -481,7 +507,7 @@ fn dropdown_row(
                                 state.options_dropdown.set(None);
                             })
                             .child(
-                                text(*preset)
+                                text(preset_text)
                                     .text_size(px(12.0))
                                     .font_weight(if is_sel {
                                         FontWeight::SEMIBOLD
@@ -500,6 +526,7 @@ fn dropdown_row(
 
 #[allow(clippy::too_many_arguments)]
 fn stepper_row(
+    state: CineState,
     label: &'static str,
     reset_label: &'static str,
     dec_label: &'static str,
@@ -523,9 +550,9 @@ fn stepper_row(
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(reset_btn(reset_label, dirty, on_reset))
+                .child(reset_btn(state.t(reset_label), dirty, on_reset))
                 .child(
-                    text(label)
+                    text(move || state.t(label))
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c_rgb(TEXT_PRIMARY)),
@@ -550,13 +577,14 @@ fn stepper_row(
                                 .text_color(c_rgb(TEXT_SECONDARY)),
                         ),
                 )
-                .child(spin_step_btn("−", dec_label, on_dec))
-                .child(spin_step_btn("+", inc_label, on_inc)),
+                .child(spin_step_btn("−", state.t(dec_label), on_dec))
+                .child(spin_step_btn("+", state.t(inc_label), on_inc)),
         )
 }
 
 #[allow(clippy::too_many_arguments)]
 fn action_pair_row(
+    state: CineState,
     label: &'static str,
     reset_label: &'static str,
     badge: impl Fn() -> Option<String> + 'static,
@@ -584,9 +612,9 @@ fn action_pair_row(
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(reset_btn(reset_label, dirty, on_reset))
+                .child(reset_btn(state.t(reset_label), dirty, on_reset))
                 .child(
-                    text(label)
+                    text(move || state.t(label))
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c_rgb(TEXT_PRIMARY)),
@@ -622,7 +650,7 @@ fn action_pair_row(
                         .justify_center()
                         .cursor_pointer()
                         .role(AccessibilityRole::Button)
-                        .label(left_label)
+                        .label(state.t(left_label))
                         .on_press(move |_: &PressEvent| on_left())
                         .child(icon(left_icon, 15.0)),
                 )
@@ -645,7 +673,7 @@ fn action_pair_row(
                         .justify_center()
                         .cursor_pointer()
                         .role(AccessibilityRole::Button)
-                        .label(right_label)
+                        .label(state.t(right_label))
                         .on_press(move |_: &PressEvent| on_right())
                         .child(icon(right_icon, 15.0)),
                 ),

@@ -52,7 +52,7 @@ pub fn separator_line() -> View {
 /// Circular translucent icon button used across the OSD playback bar.
 pub fn osd_icon_button(
     icon_el: impl IntoElement,
-    label: &'static str,
+    label: impl Into<String>,
     active: impl IntoReactive<bool>,
     on_click: impl Fn() + 'static,
 ) -> View {
@@ -75,13 +75,14 @@ pub fn osd_icon_button(
         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
         .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
         .role(AccessibilityRole::Button)
-        .label(label)
+        .label(label.into())
         .on_press(move |_: &PressEvent| on_click())
         .child(icon_el)
 }
 
 /// Primary pill button aligned with Cine's light `#e5e5e5` suggested-action style.
-pub fn primary_pill_button(label: &'static str, on_click: impl Fn() + 'static) -> View {
+pub fn primary_pill_button(label: impl Into<String>, on_click: impl Fn() + 'static) -> View {
+    let label_str = label.into();
     view()
         .px(px(20.0))
         .py(px(10.0))
@@ -94,10 +95,10 @@ pub fn primary_pill_button(label: &'static str, on_click: impl Fn() + 'static) -
         .justify_center()
         .cursor_pointer()
         .role(AccessibilityRole::Button)
-        .label(label)
+        .label(label_str.clone())
         .on_press(move |_: &PressEvent| on_click())
         .child(
-            text(label)
+            text(label_str)
                 .text_color(c_rgb(CINE_LIGHT_PILL_FG))
                 .text_size(px(14.0))
                 .font_weight(FontWeight::SEMIBOLD),
@@ -105,7 +106,8 @@ pub fn primary_pill_button(label: &'static str, on_click: impl Fn() + 'static) -
 }
 
 /// Secondary muted pill button (e.g. "Open Folder", "Open URL").
-pub fn secondary_pill_button(label: &'static str, on_click: impl Fn() + 'static) -> View {
+pub fn secondary_pill_button(label: impl Into<String>, on_click: impl Fn() + 'static) -> View {
+    let label_str = label.into();
     view()
         .px(px(20.0))
         .py(px(10.0))
@@ -118,10 +120,10 @@ pub fn secondary_pill_button(label: &'static str, on_click: impl Fn() + 'static)
         .justify_center()
         .cursor_pointer()
         .role(AccessibilityRole::Button)
-        .label(label)
+        .label(label_str.clone())
         .on_press(move |_: &PressEvent| on_click())
         .child(
-            text(label)
+            text(label_str)
                 .text_color(c_rgb(TEXT_PRIMARY))
                 .text_size(px(14.0))
                 .font_weight(FontWeight::MEDIUM),

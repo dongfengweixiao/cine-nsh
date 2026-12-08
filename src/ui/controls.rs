@@ -75,12 +75,12 @@ pub fn osd_header_bar(state: CineState) -> impl IntoElement {
                                     .gap(px(4.0))
                                     .cursor_pointer()
                                     .role(AccessibilityRole::Button)
-                                    .label("Open")
+                                    .label(state.t("Open"))
                                     .on_press(move |_: &PressEvent| {
                                         state.toggle_popover(ActivePopover::OpenMenu);
                                     })
                                     .child(
-                                        text("Open ▾")
+                                        text(move || format!("{} ▾", state.t("Open")))
                                             .text_size(px(14.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(c_rgb(0xFFFFFF)),
@@ -113,7 +113,7 @@ pub fn osd_header_bar(state: CineState) -> impl IntoElement {
                 // Right: Main Menu button (sits cleanly beside native GTK WindowControls)
                 .child(osd_icon_button(
                     icon(Icon::Menu, 17.0),
-                    "Main Menu",
+                    state.t("Main Menu"),
                     move || state.active_popover.get() == ActivePopover::MainMenu,
                     move || state.toggle_popover(ActivePopover::MainMenu),
                 )),
@@ -153,9 +153,14 @@ pub fn osd_controls_bar(state: CineState) -> View {
                         .items_center()
                         .gap(px(4.0))
                         .child(
-                            osd_icon_button(icon(Icon::Prev, 18.0), "Previous", false, move || {
-                                state.playlist_prev();
-                            })
+                            osd_icon_button(
+                                icon(Icon::Prev, 18.0),
+                                state.t("Previous"),
+                                false,
+                                move || {
+                                    state.playlist_prev();
+                                },
+                            )
                             .opacity(move || if state.can_go_prev() { 1.0_f32 } else { 0.38_f32 }),
                         )
                         .child(osd_icon_button(
@@ -166,14 +171,19 @@ pub fn osd_controls_bar(state: CineState) -> View {
                                     icon(Icon::Pause, 19.0)
                                 }
                             }),
-                            "Play/Pause",
+                            state.t("Play/Pause"),
                             false,
                             move || state.toggle_pause(),
                         ))
                         .child(
-                            osd_icon_button(icon(Icon::Next, 18.0), "Next", false, move || {
-                                state.playlist_next();
-                            })
+                            osd_icon_button(
+                                icon(Icon::Next, 18.0),
+                                state.t("Next"),
+                                false,
+                                move || {
+                                    state.playlist_next();
+                                },
+                            )
                             .opacity(move || if state.can_go_next() { 1.0_f32 } else { 0.38_f32 }),
                         )
                         .child(osd_icon_button(
@@ -193,7 +203,7 @@ pub fn osd_controls_bar(state: CineState) -> View {
                                 };
                                 icon(ic, 18.0)
                             }),
-                            "Volume",
+                            state.t("Volume"),
                             move || state.active_popover.get() == ActivePopover::Volume,
                             move || state.toggle_popover(ActivePopover::Volume),
                         ))
@@ -203,7 +213,7 @@ pub fn osd_controls_bar(state: CineState) -> View {
                                     || state.selected_sid.get() == "no";
                                 icon(if off { Icon::SubsOff } else { Icon::Subs }, 18.0)
                             }),
-                            "Subtitles",
+                            state.t("Subtitles"),
                             move || state.active_popover.get() == ActivePopover::Subtitles,
                             move || state.toggle_popover(ActivePopover::Subtitles),
                         ))
@@ -212,13 +222,13 @@ pub fn osd_controls_bar(state: CineState) -> View {
                                 let off = state.selected_aid.get() == "no";
                                 icon(if off { Icon::AudioOff } else { Icon::Audio }, 18.0)
                             }),
-                            "Audio",
+                            state.t("Audio"),
                             move || state.active_popover.get() == ActivePopover::AudioTracks,
                             move || state.toggle_popover(ActivePopover::AudioTracks),
                         ))
                         .child(osd_icon_button(
                             icon(Icon::Video, 18.0),
-                            "Video",
+                            state.t("Video"),
                             move || state.active_popover.get() == ActivePopover::VideoTracks,
                             move || state.toggle_popover(ActivePopover::VideoTracks),
                         ))
@@ -227,7 +237,7 @@ pub fn osd_controls_bar(state: CineState) -> View {
                             move || {
                                 osd_icon_button(
                                     icon(Icon::Chapters, 18.0),
-                                    "Chapters",
+                                    state.t("Chapters"),
                                     move || {
                                         state.active_popover.get() == ActivePopover::Chapters
                                     },
@@ -248,7 +258,7 @@ pub fn osd_controls_bar(state: CineState) -> View {
                             move || {
                                 osd_icon_button(
                                     icon(Icon::Shuffle, 17.0),
-                                    "Shuffle Playlist",
+                                    state.t("Shuffle Playlist"),
                                     move || state.shuffle.get(),
                                     move || state.toggle_shuffle(),
                                 )
@@ -256,7 +266,7 @@ pub fn osd_controls_bar(state: CineState) -> View {
                         ))
                         .child(osd_icon_button(
                             icon(Icon::AbLoop, 17.0),
-                            "Set/Clear A-B Loop Points",
+                            state.t("Set/Clear A-B Loop Points"),
                             move || state.ab_loop_a.get() || state.ab_loop_b.get(),
                             move || state.toggle_ab_loop(),
                         ))
@@ -268,19 +278,19 @@ pub fn osd_controls_bar(state: CineState) -> View {
                                 };
                                 icon(ic, 17.0)
                             }),
-                            "Loop",
+                            state.t("Loop"),
                             move || state.loop_mode.get() != LoopMode::Off,
                             move || state.cycle_loop(),
                         ))
                         .child(osd_icon_button(
                             icon(Icon::Playlist, 17.0),
-                            "Playlist",
+                            state.t("Playlist"),
                             move || state.active_modal.get() == ActiveModal::Playlist,
                             move || state.toggle_playlist_modal(),
                         ))
                         .child(osd_icon_button(
                             icon(Icon::Options, 17.0),
-                            "Options",
+                            state.t("Options"),
                             move || state.active_popover.get() == ActivePopover::Options,
                             move || state.toggle_popover(ActivePopover::Options),
                         ))
@@ -295,7 +305,7 @@ pub fn osd_controls_bar(state: CineState) -> View {
                                     17.0,
                                 )
                             }),
-                            "Fullscreen",
+                            state.t("Fullscreen"),
                             move || state.fullscreen.get(),
                             move || state.toggle_fullscreen(),
                         )),
@@ -436,36 +446,60 @@ fn positioned_bottom_right(card: View) -> View {
 }
 
 fn open_menu_popover(state: CineState) -> View {
-    popover_card(228.0)
-        .child(menu_action_row("Open Files", Some("Ctrl+O"), false, move || {
-            state.prompt_open_files(false);
-        }))
-        .child(menu_action_row("Open Folder", Some("Ctrl+I"), false, move || {
-            state.prompt_open_folder(false);
-        }))
-        .child(menu_action_row("Open URL", Some("Ctrl+U"), false, move || {
-            state.open_modal(ActiveModal::OpenUrl { append: false });
-        }))
-        .child(separator_line())
-        .child(menu_action_row("Add Files", Some("Ctrl+Shift+O"), false, move || {
-            state.prompt_open_files(true);
-        }))
-        .child(menu_action_row("Add Folder", None, false, move || {
-            state.prompt_open_folder(true);
-        }))
-        .child(menu_action_row("Add URL", None, false, move || {
-            state.open_modal(ActiveModal::OpenUrl { append: true });
-        }))
-        .child(separator_line())
-        .child(menu_action_row("Add Subtitle Track", None, false, move || {
-            state.prompt_add_subtitle();
-        }))
-        .child(menu_action_row("Add Audio Track", None, false, move || {
-            state.prompt_add_audio();
-        }))
+    popover_card(240.0)
+        .child(menu_action_row(
+            state.t("Open Files"),
+            Some("Ctrl+O"),
+            false,
+            move || state.prompt_open_files(false),
+        ))
+        .child(menu_action_row(
+            state.t("Open Folder"),
+            Some("Ctrl+I"),
+            false,
+            move || state.prompt_open_folder(false),
+        ))
+        .child(menu_action_row(
+            state.t("Open URL"),
+            Some("Ctrl+U"),
+            false,
+            move || state.open_modal(ActiveModal::OpenUrl { append: false }),
+        ))
         .child(separator_line())
         .child(menu_action_row(
-            "Watch History",
+            state.t("Add Files"),
+            Some("Ctrl+Shift+O"),
+            false,
+            move || state.prompt_open_files(true),
+        ))
+        .child(menu_action_row(
+            state.t("Add Folder"),
+            Some("Ctrl+Shift+I"),
+            false,
+            move || state.prompt_open_folder(true),
+        ))
+        .child(menu_action_row(
+            state.t("Add URL"),
+            Some("Ctrl+Shift+U"),
+            false,
+            move || state.open_modal(ActiveModal::OpenUrl { append: true }),
+        ))
+        .child(separator_line())
+        .child(menu_action_row(
+            state.t("Add Subtitle Track"),
+            None,
+            false,
+            move || state.prompt_add_subtitle(),
+        ))
+        .child(menu_action_row(
+            state.t("Add Audio Track"),
+            None,
+            false,
+            move || state.prompt_add_audio(),
+        ))
+        .child(separator_line())
+        .child(menu_action_row(
+            state.t("Watch History"),
             Some("Ctrl+H"),
             false,
             move || state.open_modal(ActiveModal::History),
@@ -473,28 +507,37 @@ fn open_menu_popover(state: CineState) -> View {
 }
 
 fn main_menu_popover(state: CineState) -> View {
-    let mut card = popover_card(236.0)
-        .child(menu_action_row("Preferences", Some("Ctrl+,"), false, move || {
-            state.open_modal(ActiveModal::Preferences);
-        }))
+    let mut card = popover_card(244.0)
         .child(menu_action_row(
-            "Keyboard Shortcuts",
+            state.t("Preferences"),
+            Some("Ctrl+,"),
+            false,
+            move || state.open_modal(ActiveModal::Preferences),
+        ))
+        .child(menu_action_row(
+            state.t("Keyboard Shortcuts"),
             Some("Ctrl+?"),
             false,
             move || state.open_modal(ActiveModal::Shortcuts),
         ))
-        .child(menu_action_row("About Cine", None, false, move || {
-            state.open_modal(ActiveModal::About);
-        }));
+        .child(menu_action_row(
+            state.t("About Cine"),
+            None,
+            false,
+            move || state.open_modal(ActiveModal::About),
+        ));
 
     if !state.idle.get_untracked() {
         card = card
             .child(separator_line())
-            .child(menu_action_row("Save Session", None, false, move || {
-                state.save_session(false);
-            }))
             .child(menu_action_row(
-                "Clear Session and Stop",
+                state.t("Save Session"),
+                None,
+                false,
+                move || state.save_session(false),
+            ))
+            .child(menu_action_row(
+                state.t("Clear Session and Stop"),
                 None,
                 false,
                 move || state.save_session(true),
@@ -525,7 +568,7 @@ fn volume_popover(state: CineState) -> View {
                         16.0,
                     )
                 }),
-                "Mute/Unmute",
+                state.t("Mute/Unmute"),
                 move || state.muted.get(),
                 move || state.toggle_mute(),
             ))
@@ -536,7 +579,7 @@ fn volume_popover(state: CineState) -> View {
                     .max(150.0)
                     .step(1.0)
                     .value(move || Some(SliderValue::Single(state.volume.get())))
-                    .accessibility_label(Some(SharedString::from("Volume Level")))
+                    .accessibility_label(Some(SharedString::from(state.t("Volume"))))
                     .track_class(Some(SharedString::from(
                         "h-6 w-full flex items-center cursor-pointer",
                     )))
@@ -558,9 +601,9 @@ fn volume_popover(state: CineState) -> View {
 
 fn tracks_popover(state: CineState, kind: &'static str) -> View {
     let (heading, prop_name) = match kind {
-        "sub" => ("Subtitles", "sid"),
-        "audio" => ("Audio Tracks", "aid"),
-        _ => ("Video Tracks", "vid"),
+        "sub" => (state.t("Subtitles"), "sid"),
+        "audio" => (state.t("Audio Tracks"), "aid"),
+        _ => (state.t("Video Tracks"), "vid"),
     };
 
     let selected_id = match kind {
@@ -569,6 +612,7 @@ fn tracks_popover(state: CineState, kind: &'static str) -> View {
         _ => state.selected_vid.get(),
     };
 
+    let lang = state.lang.get();
     let tracks: Vec<_> = state
         .tracks
         .get()
@@ -580,7 +624,7 @@ fn tracks_popover(state: CineState, kind: &'static str) -> View {
     let mut list = view().w_full().flex().flex_col().gap(px(2.0));
 
     list = list.child(menu_action_row(
-        "Off",
+        state.t("None"),
         None,
         selected_id == "no",
         move || {
@@ -592,7 +636,7 @@ fn tracks_popover(state: CineState, kind: &'static str) -> View {
     if tracks.is_empty() {
         list = list.child(
             view().px(px(12.0)).py(px(8.0)).child(
-                text("No tracks available")
+                text(state.t("No tracks available"))
                     .text_size(px(12.0))
                     .text_color(c_rgb(TEXT_MUTED)),
             ),
@@ -601,7 +645,7 @@ fn tracks_popover(state: CineState, kind: &'static str) -> View {
         for tr in tracks {
             let id_str = tr.id.to_string();
             let is_sel = tr.selected || selected_id == id_str;
-            let label = tr.display_label();
+            let label = tr.display_label(lang);
             let val_for_click = id_str.clone();
             list = list.child(menu_action_row(label, None, is_sel, move || {
                 state.send_mpv(
@@ -620,17 +664,19 @@ fn tracks_popover(state: CineState, kind: &'static str) -> View {
     }
 
     if kind == "sub" {
-        list = list
-            .child(separator_line())
-            .child(menu_action_row("Add Subtitle Track…", None, false, move || {
-                state.prompt_add_subtitle();
-            }));
+        list = list.child(separator_line()).child(menu_action_row(
+            state.t("Add Subtitle Track…"),
+            None,
+            false,
+            move || state.prompt_add_subtitle(),
+        ));
     } else if kind == "audio" {
-        list = list
-            .child(separator_line())
-            .child(menu_action_row("Add Audio Track…", None, false, move || {
-                state.prompt_add_audio();
-            }));
+        list = list.child(separator_line()).child(menu_action_row(
+            state.t("Add Audio Track…"),
+            None,
+            false,
+            move || state.prompt_add_audio(),
+        ));
     }
 
     let row_count = track_count + if kind == "sub" || kind == "audio" { 2 } else { 1 };
@@ -669,7 +715,7 @@ fn chapters_popover(state: CineState) -> View {
         .h(move || px(desired_h.min((window().height.0 - 150.0).max(120.0))))
         .child(
             view().px(px(10.0)).py(px(4.0)).child(
-                text("Chapters")
+                text(state.t("Chapters"))
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c_rgb(TEXT_SECONDARY)),

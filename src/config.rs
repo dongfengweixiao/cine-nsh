@@ -77,8 +77,8 @@ impl LoopMode {
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => "Off",
-            Self::Playlist => "Playlist",
-            Self::File => "File",
+            Self::Playlist => "Loop Playlist",
+            Self::File => "Loop File",
         }
     }
 }
@@ -280,13 +280,14 @@ pub struct HistoryDayGroup {
 }
 
 /// Loads, deduplicates per calendar day (matching `src/history.py`), and groups watch history.
-pub fn load_watch_history(path: &Path) -> Vec<HistoryDayGroup> {
+pub fn load_watch_history(path: &Path, lang: &str) -> Vec<HistoryDayGroup> {
     let Ok(file) = fs::File::open(path) else {
         return Vec::new();
     };
     let reader = BufReader::new(file);
     let mut order: Vec<(String, String)> = Vec::new();
     let mut dedup: HashMap<(String, String), WatchHistoryEntry> = HashMap::new();
+    let today = Local::now().date_naive();
 
     for line in reader.lines().map_while(Result::ok) {
         let trimmed = line.trim();
@@ -316,7 +317,14 @@ pub fn load_watch_history(path: &Path) -> Vec<HistoryDayGroup> {
                 .timestamp_opt(entry.time, 0)
                 .single()
                 .unwrap_or_else(Local::now);
-            let display_date = dt.format("%Y-%m-%d").to_string();
+            let date = dt.date_naive();
+            let display_date = if date == today {
+                crate::i18n::translate(lang, "Today")
+            } else if today.signed_duration_since(date).num_days() == 1 {
+                crate::i18n::translate(lang, "Yesterday")
+            } else {
+                dt.format("%Y-%m-%d").to_string()
+            };
             groups
                 .entry(key.0)
                 .or_insert_with(|| (display_date, Vec::new()))

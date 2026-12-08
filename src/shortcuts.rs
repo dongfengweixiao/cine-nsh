@@ -61,12 +61,14 @@ pub struct ShortcutSection {
 
 pub const SHORTCUT_SECTIONS: &[ShortcutSection] = &[
     ShortcutSection {
-        title: "Application",
+        title: "General",
         items: &[
             ("Open Files", "Ctrl+O"),
             ("Open Folder", "Ctrl+I"),
             ("Open URL", "Ctrl+U"),
             ("Add Files to Playlist", "Ctrl+Shift+O"),
+            ("Add Folder to Playlist", "Ctrl+Shift+I"),
+            ("Add URL to Playlist", "Ctrl+Shift+U"),
             ("Playlist", "Ctrl+P"),
             ("Watch History", "Ctrl+H"),
             ("Preferences", "Ctrl+,"),
@@ -77,10 +79,10 @@ pub const SHORTCUT_SECTIONS: &[ShortcutSection] = &[
     ShortcutSection {
         title: "Playback",
         items: &[
-            ("Play / Pause", "Space / K / P"),
+            ("Play/Pause", "Space / K / P"),
             ("Decrease / Increase Speed", "[ / ]"),
-            ("Reset Speed", "Backspace"),
-            ("Set / Clear A-B Loop", "Ctrl+L"),
+            ("Reset Playback Speed", "Backspace"),
+            ("Set/Clear A-B Loop Points", "Ctrl+L"),
             ("Loop File", "Shift+L"),
             ("Previous / Next Playlist Item", "< / >"),
         ],
@@ -98,7 +100,7 @@ pub const SHORTCUT_SECTIONS: &[ShortcutSection] = &[
         title: "Audio & Volume",
         items: &[
             ("Volume Up / Down", "Up / Down / Wheel"),
-            ("Mute / Unmute", "M"),
+            ("Mute/Unmute", "M"),
             ("Next / Previous Audio Track", "A / Shift+A"),
             ("Decrease / Increase Audio Delay", "Ctrl+- / Ctrl+="),
         ],
@@ -106,7 +108,7 @@ pub const SHORTCUT_SECTIONS: &[ShortcutSection] = &[
     ShortcutSection {
         title: "Subtitles",
         items: &[
-            ("Show / Hide Subtitles", "C"),
+            ("Show/Hide Subtitles", "C"),
             ("Next / Previous Subtitle Track", "Z / Shift+Z"),
             ("Decrease / Increase Subtitle Delay", ", / ."),
             ("Decrease / Increase Subtitle Scale", "Shift+F / Shift+G"),
@@ -115,14 +117,15 @@ pub const SHORTCUT_SECTIONS: &[ShortcutSection] = &[
     ShortcutSection {
         title: "Display & Video",
         items: &[
-            ("Toggle Fullscreen", "F / F11 / Double-Click"),
+            ("Fullscreen", "F / F11 / Double-Click"),
             ("Exit Fullscreen", "Escape"),
             ("Zoom In / Out", "+ / -"),
             ("Contrast - / +", "1 / 2"),
             ("Brightness - / +", "3 / 4"),
             ("Gamma - / +", "5 / 6"),
             ("Saturation - / +", "7 / 8"),
-            ("Screenshot (with / without subs)", "S / Shift+S"),
+            ("Take Screenshot With Subtitles", "S"),
+            ("Take Screenshot Without Subtitles", "Shift+S"),
         ],
     },
 ];

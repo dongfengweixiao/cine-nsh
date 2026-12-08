@@ -8,7 +8,10 @@ use cine_nsh::{
         dialogs::active_modal_layer,
     },
 };
-use nsh_core::{platform::Os, prelude::*};
+use nsh_core::{
+    platform::{Languages, Locale, Os},
+    prelude::*,
+};
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, WAIT, windowed_root};
 
@@ -64,7 +67,7 @@ fn main_menu_opens_preferences_shortcuts_and_about() {
     app.press("Main Menu").unwrap();
     app.wait_for("Keyboard Shortcuts").unwrap();
     app.press("Keyboard Shortcuts").unwrap();
-    app.wait_for("Play / Pause").unwrap();
+    app.wait_for("Play/Pause").unwrap();
     app.wait_for("Seek ±5 Seconds").unwrap();
     app.press("Close").unwrap();
     app.wait_for_gone("Seek ±5 Seconds", WAIT).unwrap();
@@ -252,4 +255,55 @@ fn options_button_opens_popover_and_controls_mpv_settings() {
     // Toggle Options button closes popover
     app.press("Options").unwrap();
     app.wait_for_gone("Reset All", WAIT).unwrap();
+}
+
+#[test]
+fn chinese_locale_localizes_start_page_menus_playlist_and_options() {
+    let zh = Locale::parse("zh_CN").unwrap();
+
+    // 1. Start page & Main Menu in Simplified Chinese
+    let mut config = EngineConfig::new(windowed_root::<CinePlayer>());
+    config.environment.os = Os::Linux;
+    config.environment.locale = zh;
+    config.environment.locale_settings.languages = Languages::one(zh);
+    let mut app = Headless::start(config).expect("start zh_CN CinePlayer");
+    app.first_render().expect("first render");
+
+    app.wait_for("将文件拖放至此处").unwrap();
+    app.wait_for("打开…").unwrap();
+    app.wait_for("打开文件夹").unwrap();
+    app.wait_for("打开 URL").unwrap();
+
+    app.press("主菜单").unwrap();
+    app.wait_for("偏好设置").unwrap();
+    app.wait_for("键盘快捷键").unwrap();
+    app.wait_for("关于Cine").unwrap();
+    app.press("偏好设置").unwrap();
+    app.wait_for("硬件加速").unwrap();
+    app.wait_for("图形卸载").unwrap();
+    app.press("关闭").unwrap();
+
+    // 2. Playlist & Options in Simplified Chinese
+    let mut p_cfg = EngineConfig::new(windowed_root::<PlaylistFixture>());
+    p_cfg.environment.os = Os::Linux;
+    p_cfg.environment.locale = zh;
+    p_cfg.environment.locale_settings.languages = Languages::one(zh);
+    p_cfg.viewport = size(px(960.0), px(720.0));
+    let mut p_app = Headless::start(p_cfg).expect("start zh_CN PlaylistFixture");
+    p_app.first_render().expect("first render");
+
+    p_app.wait_for("0:00").unwrap();
+    p_app.press("播放列表").unwrap();
+    p_app.wait_for("3 个项目").unwrap();
+    p_app.press("添加").unwrap();
+    p_app.wait_for("添加文件").unwrap();
+    p_app.wait_for("添加文件夹").unwrap();
+    p_app.wait_for("添加 URL").unwrap();
+    p_app.press("关闭").unwrap();
+
+    p_app.press("选项").unwrap();
+    p_app.wait_for("重置全部").unwrap();
+    p_app.wait_for("宽高比").unwrap();
+    p_app.wait_for("裁剪").unwrap();
+    p_app.wait_for("播放速度").unwrap();
 }

@@ -98,6 +98,7 @@ use serde_json::json;
 
 use crate::{
     config::{CinePaths, CineSettings, LoopMode, write_m3u8_playlist},
+    i18n::tr_sys,
     mpv_ffi::{
         MPV_FORMAT_DOUBLE, MPV_FORMAT_FLAG, MPV_FORMAT_INT64, MPV_FORMAT_NODE, MPV_FORMAT_STRING,
         MpvClient, MpvEvent, MpvRenderContext, resolve_gdk_display_handle,
@@ -737,7 +738,8 @@ impl NativeComponent for MpvVideoComponent {
                     .unwrap_or("subtitles");
                 let _ = std::fs::create_dir_all(&self.paths.screenshot_dir);
                 let _ = self.client.command_async(&["screenshot", mode]);
-                self.ctx.emit("toast", json!({ "message": "Screenshot Saved" }));
+                self.ctx
+                    .emit("toast", json!({ "message": tr_sys("Screenshot Saved") }));
             }
             "apply_settings" => {
                 if let Ok(settings) = serde_json::from_value::<CineSettings>(args.clone()) {
@@ -749,9 +751,11 @@ impl NativeComponent for MpvVideoComponent {
                 self.save_session(clear);
                 if clear {
                     let _ = self.client.command_async(&["stop"]);
-                    self.ctx.emit("toast", json!({ "message": "Session Cleared" }));
+                    self.ctx
+                        .emit("toast", json!({ "message": tr_sys("Session Cleared") }));
                 } else {
-                    self.ctx.emit("toast", json!({ "message": "Session Saved" }));
+                    self.ctx
+                        .emit("toast", json!({ "message": tr_sys("Session Saved") }));
                 }
             }
             "save_playlist" => {
@@ -774,10 +778,11 @@ impl NativeComponent for MpvVideoComponent {
                     match write_m3u8_playlist(std::path::Path::new(dest), &items) {
                         Ok(()) => self
                             .ctx
-                            .emit("toast", json!({ "message": "Playlist Saved" })),
-                        Err(e) => self
-                            .ctx
-                            .emit("toast", json!({ "message": format!("Save failed: {e}") })),
+                            .emit("toast", json!({ "message": tr_sys("Playlist Saved") })),
+                        Err(e) => self.ctx.emit(
+                            "toast",
+                            json!({ "message": format!("{}: {e}", tr_sys("Save failed")) }),
+                        ),
                     }
                 }
             }
@@ -1025,7 +1030,7 @@ fn spawn_event_loop(
                         if error < 0 {
                             ctx.emit(
                                 "error",
-                                json!({ "reason": reason, "error": error, "message": "Playback error" }),
+                                json!({ "reason": reason, "error": error, "message": tr_sys("Playback error") }),
                             );
                         }
                     }

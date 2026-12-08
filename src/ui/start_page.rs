@@ -43,7 +43,7 @@ pub fn start_page(state: CineState) -> View {
                         .text_color(c_rgb(TEXT_PRIMARY)),
                 )
                 .child(
-                    text("Drag and drop files here")
+                    text(move || state.t("Drag and drop files here"))
                         .text_size(px(14.0))
                         .text_color(c_rgb(TEXT_SECONDARY)),
                 ),
@@ -63,8 +63,10 @@ pub fn start_page(state: CineState) -> View {
                         .items_center()
                         .gap(px(8.0))
                         .child(
-                            primary_pill_button("Open…", move || state.prompt_open_files(false))
-                                .flex_1(),
+                            primary_pill_button(state.t("Open…"), move || {
+                                state.prompt_open_files(false);
+                            })
+                            .flex_1(),
                         )
                         .child(
                             view()
@@ -79,7 +81,7 @@ pub fn start_page(state: CineState) -> View {
                                 .justify_center()
                                 .cursor_pointer()
                                 .role(AccessibilityRole::Button)
-                                .label("Watch History")
+                                .label(state.t("Watch History"))
                                 .on_press(move |_: &PressEvent| {
                                     state.open_modal(ActiveModal::History);
                                 })
@@ -87,11 +89,13 @@ pub fn start_page(state: CineState) -> View {
                         ),
                 )
                 .child(
-                    secondary_pill_button("Open Folder", move || state.prompt_open_folder(false))
-                        .w_full(),
+                    secondary_pill_button(state.t("Open Folder"), move || {
+                        state.prompt_open_folder(false);
+                    })
+                    .w_full(),
                 )
                 .child(
-                    secondary_pill_button("Open URL", move || {
+                    secondary_pill_button(state.t("Open URL"), move || {
                         state.open_modal(ActiveModal::OpenUrl { append: false });
                     })
                     .w_full(),
