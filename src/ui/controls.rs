@@ -1,6 +1,6 @@
 //! Top OSD HeaderBar, Bottom OSD Controls Bar, seek slider, and track/chapter/volume popovers.
 
-use nsh_base::{SliderValue, slider};
+use nsh_base::{SliderValue, slider, title_bar};
 use nsh_core::prelude::*;
 use serde_json::json;
 
@@ -12,108 +12,126 @@ use crate::{
         options_panel::options_panel,
         theme::{
             TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, c_rgb, c_rgba, menu_action_row,
-            osd_bg, osd_icon_button, popover_card, separator_line,
+            osd_icon_button, popover_card, separator_line,
         },
     },
 };
 
-/// Floating top header bar (`Open ▾`, current media title, primary `☰` menu).
-pub fn osd_header_bar(state: CineState) -> View {
-    view()
+/// Custom client-side OSD title bar using `nsh_base::title_bar()`.
+///
+/// Aligns with original Cine's `Adw.HeaderBar`:
+/// - Hides the OS title bar and floats directly over the start page or video.
+/// - Automatically reserves left/right space for native GTK `WindowControls` (close/min/max).
+/// - Supports window dragging and double-click maximize via `TitleBar`.
+/// - Completely transparent on the start page; soft top-down dark gradient while playing.
+pub fn osd_header_bar(state: CineState) -> impl IntoElement {
+    title_bar()
         .w_full()
-        .px(px(14.0))
-        .py(px(10.0))
-        .bg(osd_bg())
-        .border_b_1()
-        .border_color(c_rgba(0xFFFFFF, 0.08))
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(12.0))
-        .on_press(|_: &PressEvent| {})
-        // Left: Open menu button (visible when playing)
+        .h(px(46.0))
+        .bg_linear_to_b()
+        .gradient_from(move || {
+            if state.idle.get() {
+                c_rgba(0x000000, 0.0)
+            } else {
+                c_rgba(0x000000, 0.45)
+            }
+        })
+        .gradient_to(c_rgba(0x000000, 0.0))
         .child(
             view()
+                .w_full()
+                .h(px(46.0))
+                .px(px(10.0))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
-                .child(when(
-                    move || !state.idle.get(),
-                    move || {
-                        view()
-                            .px(px(12.0))
-                            .py(px(6.0))
-                            .rounded_lg()
-                            .bg(move || {
-                                if state.active_popover.get() == ActivePopover::OpenMenu {
-                                    c_rgba(0xFFFFFF, 0.22)
+                .justify_between()
+                .gap(px(10.0))
+                // Left: Open menu button (visible when playing)
+                .child(
+                    view()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(when(
+                            move || !state.idle.get(),
+                            move || {
+                                view()
+                                    .px(px(10.0))
+                                    .py(px(6.0))
+                                    .rounded_lg()
+                                    .bg(move || {
+                                        if state.active_popover.get() == ActivePopover::OpenMenu {
+                                            c_rgba(0xFFFFFF, 0.22)
+                                        } else {
+                                            c_rgba(0xFFFFFF, 0.0)
+                                        }
+                                    })
+                                    .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .cursor_pointer()
+                                    .role(AccessibilityRole::Button)
+                                    .label("Open")
+                                    .on_press(move |_: &PressEvent| {
+                                        state.toggle_popover(ActivePopover::OpenMenu);
+                                    })
+                                    .child(
+                                        text("Open ▾")
+                                            .text_size(px(14.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(c_rgb(0xFFFFFF)),
+                                    )
+                            },
+                        )),
+                )
+                // Center: Window / media title (draggable region inherited from TitleBar)
+                .child(
+                    view()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .overflow_hidden()
+                        .child(
+                            text(move || {
+                                if state.idle.get() {
+                                    String::new()
                                 } else {
-                                    c_rgba(0xFFFFFF, 0.10)
+                                    state.title.get()
                                 }
                             })
-                            .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .cursor_pointer()
-                            .role(AccessibilityRole::Button)
-                            .label("Open")
-                            .on_press(move |_: &PressEvent| {
-                                state.toggle_popover(ActivePopover::OpenMenu);
-                            })
-                            .child(
-                                text("Open ▾")
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(c_rgb(TEXT_PRIMARY)),
-                            )
-                    },
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c_rgb(0xFFFFFF))
+                            .truncate(),
+                        ),
+                )
+                // Right: Main Menu button (sits cleanly beside native GTK WindowControls)
+                .child(osd_icon_button(
+                    icon(Icon::Menu, 17.0),
+                    "Main Menu",
+                    move || state.active_popover.get() == ActivePopover::MainMenu,
+                    move || state.toggle_popover(ActivePopover::MainMenu),
                 )),
         )
-        // Center: Window / media title
-        .child(
-            view()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .overflow_hidden()
-                .child(
-                    text(move || {
-                        if state.idle.get() {
-                            String::new()
-                        } else {
-                            state.title.get()
-                        }
-                    })
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(c_rgb(TEXT_PRIMARY))
-                    .truncate(),
-                ),
-        )
-        // Right: Main Menu button
-        .child(osd_icon_button(
-            icon(Icon::Menu, 17.0),
-            "Main Menu",
-            move || state.active_popover.get() == ActivePopover::MainMenu,
-            move || state.toggle_popover(ActivePopover::MainMenu),
-        ))
 }
 
-/// Floating bottom playback controls & seek bar matching `window.blp`'s `controls_box`.
+/// Floating bottom playback controls & seek bar matching `window.blp`'s `controls_box`
+/// and `style.css`'s soft bottom-up OSD gradient.
 pub fn osd_controls_bar(state: CineState) -> View {
     view()
         .w_full()
-        .px(px(14.0))
-        .pt(px(10.0))
-        .pb(px(10.0))
-        .bg(osd_bg())
-        .border_t_1()
-        .border_color(c_rgba(0xFFFFFF, 0.08))
+        .px(px(16.0))
+        .pt(px(28.0))
+        .pb(px(12.0))
+        .bg_linear_to_t()
+        .gradient_from(c_rgba(0x000000, 0.54))
+        .gradient_via(c_rgba(0x000000, 0.24))
+        .gradient_to(c_rgba(0x000000, 0.0))
         .flex()
         .flex_col()
         .gap(px(6.0))
@@ -300,9 +318,9 @@ pub fn osd_controls_bar(state: CineState) -> View {
                             "h-6 w-full flex items-center cursor-pointer",
                         )))
                         .indicator_class(Some(SharedString::from(
-                            "h-1.5 w-full rounded-full bg-white/20",
+                            "h-1 w-full rounded-full bg-white/30",
                         )))
-                        .range_class(Some(SharedString::from("rounded-full bg-[#3584e4]")))
+                        .range_class(Some(SharedString::from("rounded-full bg-white")))
                         .thumb_class(Some(SharedString::from("size-3.5 rounded-full bg-white")))
                         .on_change(move |v: &SliderValue| {
                             state.seeking_drag.set(true);
@@ -379,8 +397,8 @@ pub fn active_popover_layer(state: CineState) -> AnyElement {
 fn positioned_top_left(card: View) -> View {
     view()
         .absolute()
-        .top(px(58.0))
-        .left(px(14.0))
+        .top(px(50.0))
+        .left(px(12.0))
         .z_index(40)
         .child(card)
 }
@@ -388,8 +406,8 @@ fn positioned_top_left(card: View) -> View {
 fn positioned_top_right(card: View) -> View {
     view()
         .absolute()
-        .top(px(58.0))
-        .right(px(14.0))
+        .top(px(50.0))
+        .right(px(12.0))
         .z_index(40)
         .child(card)
 }
@@ -518,9 +536,9 @@ fn volume_popover(state: CineState) -> View {
                         "h-6 w-full flex items-center cursor-pointer",
                     )))
                     .indicator_class(Some(SharedString::from(
-                        "h-1.5 w-full rounded-full bg-white/20",
+                        "h-1 w-full rounded-full bg-white/30",
                     )))
-                    .range_class(Some(SharedString::from("rounded-full bg-[#3584e4]")))
+                    .range_class(Some(SharedString::from("rounded-full bg-white")))
                     .thumb_class(Some(SharedString::from("size-3.5 rounded-full bg-white")))
                     .on_change(move |v: &SliderValue| state.set_volume(v.start())),
             )

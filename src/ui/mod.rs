@@ -8,6 +8,7 @@ pub mod start_page;
 pub mod theme;
 
 use nsh_core::{
+    desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes},
     element::desktop::window as desktop_window,
     platform::Idiom,
     prelude::*,
@@ -37,9 +38,18 @@ use crate::{
 #[component]
 pub fn CineApp() -> impl IntoElement {
     if os().is_desktop() && idiom() != Idiom::Terminal {
+        let mut title_bar = TitleBarOptions::default();
+        title_bar.style = TitleBarStyle::Hidden;
+        title_bar.height = Some(px(46.0));
+
+        let mut attrs = WindowAttributes::default();
+        attrs.title = Some("Cine".to_owned());
+        attrs.title_bar = Some(title_bar);
+        attrs.min_size = Some(Some(size(px(332.0), px(187.0))));
+
         desktop_window()
             .id("main")
-            .title("Cine")
+            .attributes(attrs)
             .default_size(size(px(960.0), px(600.0)))
             .open(true)
             .content(|| cine_player())

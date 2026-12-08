@@ -2,13 +2,18 @@
 
 use nsh_core::prelude::*;
 
-// Palette (Cine / GNOME Adwaita Dark cinematic theme)
-pub const BG_CANVAS: u32 = 0x090A0D;
-pub const BG_SURFACE: u32 = 0x16181F;
-pub const BG_ELEVATED: u32 = 0x1F222C;
-pub const BG_HOVER: u32 = 0x2C3040;
-pub const BG_ACTIVE: u32 = 0x353B4E;
-pub const BORDER_SUBTLE: u32 = 0x2E3240;
+// Palette (aligned with original Cine's `src/style.css`)
+pub const BG_CANVAS: u32 = 0x050506;
+pub const BG_START_BOTTOM: u32 = 0x0C0C0E;
+pub const BG_SURFACE: u32 = 0x16171B;
+pub const BG_ELEVATED: u32 = 0x1F2026;
+pub const BG_HOVER: u32 = 0x2C2E36;
+pub const BG_ACTIVE: u32 = 0x383A44;
+pub const BORDER_SUBTLE: u32 = 0x2E3038;
+
+pub const CINE_LIGHT_PILL: u32 = 0xE5E5E5;
+pub const CINE_LIGHT_PILL_HOVER: u32 = 0xFFFFFF;
+pub const CINE_LIGHT_PILL_FG: u32 = 0x0A0A0C;
 
 pub const ACCENT: u32 = 0x3584E4;
 pub const ACCENT_HOVER: u32 = 0x4A96F0;
@@ -16,7 +21,7 @@ pub const ACCENT_SOFT: u32 = 0x1E3A5F;
 pub const DESTRUCTIVE: u32 = 0xE01B24;
 pub const DESTRUCTIVE_HOVER: u32 = 0xF0353E;
 
-pub const TEXT_PRIMARY: u32 = 0xF4F6FA;
+pub const TEXT_PRIMARY: u32 = 0xE5E5E5;
 pub const TEXT_SECONDARY: u32 = 0xA6ADBE;
 pub const TEXT_MUTED: u32 = 0x767E92;
 
@@ -75,15 +80,15 @@ pub fn osd_icon_button(
         .child(icon_el)
 }
 
-/// Primary accent pill button (e.g. "Open…", "Save").
+/// Primary pill button aligned with Cine's light `#e5e5e5` suggested-action style.
 pub fn primary_pill_button(label: &'static str, on_click: impl Fn() + 'static) -> View {
     view()
         .px(px(20.0))
         .py(px(10.0))
         .rounded_full()
-        .bg(c_rgb(ACCENT))
-        .hover(|s| s.bg(c_rgb(ACCENT_HOVER)))
-        .active(|s| s.bg(c_rgb(0x276EC4)))
+        .bg(c_rgb(CINE_LIGHT_PILL))
+        .hover(|s| s.bg(c_rgb(CINE_LIGHT_PILL_HOVER)))
+        .active(|s| s.bg(c_rgb(0xCCCCCC)))
         .flex()
         .items_center()
         .justify_center()
@@ -93,7 +98,7 @@ pub fn primary_pill_button(label: &'static str, on_click: impl Fn() + 'static) -
         .on_press(move |_: &PressEvent| on_click())
         .child(
             text(label)
-                .text_color(c_rgb(0xFFFFFF))
+                .text_color(c_rgb(CINE_LIGHT_PILL_FG))
                 .text_size(px(14.0))
                 .font_weight(FontWeight::SEMIBOLD),
         )
@@ -105,11 +110,9 @@ pub fn secondary_pill_button(label: &'static str, on_click: impl Fn() + 'static)
         .px(px(20.0))
         .py(px(10.0))
         .rounded_full()
-        .bg(c_rgba(0xFFFFFF, 0.10))
-        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.17)))
-        .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
-        .border_1()
-        .border_color(c_rgba(0xFFFFFF, 0.10))
+        .bg(c_rgba(0xFFFFFF, 0.14))
+        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.19)))
+        .active(|s| s.bg(c_rgba(0xFFFFFF, 0.25)))
         .flex()
         .items_center()
         .justify_center()

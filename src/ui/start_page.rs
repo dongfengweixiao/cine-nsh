@@ -5,10 +5,10 @@ use nsh_core::prelude::*;
 use crate::{
     state::{ActiveModal, CineState},
     ui::{
-        icons::{Icon, app_logo, icon},
+        icons::{Icon, app_logo, icon_colored},
         theme::{
-            ACCENT, ACCENT_HOVER, BG_CANVAS, TEXT_PRIMARY, TEXT_SECONDARY, c_rgb,
-            primary_pill_button, secondary_pill_button,
+            BG_CANVAS, BG_START_BOTTOM, CINE_LIGHT_PILL, CINE_LIGHT_PILL_HOVER, TEXT_PRIMARY,
+            TEXT_SECONDARY, c_rgb, primary_pill_button, secondary_pill_button,
         },
     },
 };
@@ -18,12 +18,17 @@ pub fn start_page(state: CineState) -> View {
         .absolute()
         .inset_0()
         .bg(c_rgb(BG_CANVAS))
+        .bg_linear_to_b()
+        .gradient_from(c_rgb(BG_CANVAS))
+        .gradient_to(c_rgb(BG_START_BOTTOM))
+        .window_drag(true)
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .gap(px(16.0))
         .p(px(28.0))
+        .pt(px(46.0))
         .child(app_logo(96.0))
         .child(
             view()
@@ -63,12 +68,12 @@ pub fn start_page(state: CineState) -> View {
                         )
                         .child(
                             view()
-                                .w(px(40.0))
-                                .h(px(40.0))
+                                .w(px(42.0))
+                                .h(px(42.0))
                                 .rounded_full()
-                                .bg(c_rgb(ACCENT))
-                                .hover(|s| s.bg(c_rgb(ACCENT_HOVER)))
-                                .active(|s| s.bg(c_rgb(0x276EC4)))
+                                .bg(c_rgb(CINE_LIGHT_PILL))
+                                .hover(|s| s.bg(c_rgb(CINE_LIGHT_PILL_HOVER)))
+                                .active(|s| s.bg(c_rgb(0xCCCCCC)))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -78,7 +83,7 @@ pub fn start_page(state: CineState) -> View {
                                 .on_press(move |_: &PressEvent| {
                                     state.open_modal(ActiveModal::History);
                                 })
-                                .child(icon(Icon::History, 18.0)),
+                                .child(icon_colored(Icon::History, 18.0, "#0a0a0c")),
                         ),
                 )
                 .child(

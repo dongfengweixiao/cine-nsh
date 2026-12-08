@@ -9,13 +9,82 @@ use std::{
     collections::HashMap,
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Once,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
 };
 
 static NEXT_AREA_ID: AtomicU64 = AtomicU64::new(1);
+static WINDOW_CONTROLS_CSS_ONCE: Once = Once::new();
+
+/// Overrides NSH's default `windowcontrols button:hover` rectangular highlight so GTK's
+/// native minimize/maximize/close controls render a single clean Libadwaita-style circle
+/// matching Cine's custom title bar.
+const WINDOW_CONTROLS_CSS: &str = "
+windowcontrols.nsh-on-dark button,
+windowcontrols.nsh-on-dark button:hover,
+windowcontrols.nsh-on-dark button:active,
+windowcontrols.nsh-on-dark button:focus,
+windowcontrols.nsh-on-dark button:backdrop,
+windowcontrols.nsh-on-light button,
+windowcontrols.nsh-on-light button:hover,
+windowcontrols.nsh-on-light button:active,
+windowcontrols.nsh-on-light button:focus,
+windowcontrols.nsh-on-light button:backdrop {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  outline: none;
+  border-radius: 9999px;
+}
+
+windowcontrols.nsh-on-dark button > image,
+windowcontrols.nsh-on-light button > image {
+  color: #e5e5e5;
+  background-color: rgba(255, 255, 255, 0.08);
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 9999px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  transition: background-color 150ms ease;
+}
+
+windowcontrols.nsh-on-dark button:hover > image,
+windowcontrols.nsh-on-light button:hover > image {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+windowcontrols.nsh-on-dark button:active > image,
+windowcontrols.nsh-on-light button:active > image {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.26);
+}
+
+windowcontrols.nsh-on-dark button:backdrop > image,
+windowcontrols.nsh-on-light button:backdrop > image {
+  opacity: 0.65;
+}
+";
+
+fn install_window_controls_css() {
+    WINDOW_CONTROLS_CSS_ONCE.call_once(|| {
+        if let Some(display) = gtk::gdk::Display::default() {
+            let provider = gtk::CssProvider::new();
+            provider.load_from_string(WINDOW_CONTROLS_CSS);
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk::STYLE_PROVIDER_PRIORITY_USER,
+            );
+        }
+    });
+}
 
 thread_local! {
     static GL_AREAS: RefCell<HashMap<u64, glib::WeakRef<gtk::GLArea>>> =
@@ -67,6 +136,8 @@ pub struct MpvVideoComponent {
 
 impl MpvVideoComponent {
     fn new(ctx: ComponentContext, initial_files: Vec<String>) -> Self {
+        install_window_controls_css();
+
         let paths = CinePaths::resolve();
         let settings = CineSettings::load(&paths);
 

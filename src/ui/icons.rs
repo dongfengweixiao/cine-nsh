@@ -1,6 +1,6 @@
 //! Embedded vector icons bundled in `cine-nsh/assets/icons/`.
 
-use nsh_core::prelude::*;
+use nsh_core::{element::ImageSrc, prelude::*};
 
 pub const APP_LOGO_SVG: &str =
     include_str!("../../assets/icons/apps/io.github.diegopvlk.Cine.svg");
@@ -72,12 +72,12 @@ const RAW_VIDEO_GENERIC: &str =
 const RAW_LIST_ADD: &str =
     include_str!("../../assets/icons/actions/cine-list-add-symbolic.svg");
 
-const RAW_MENU: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="#f4f6fa" d="M2 3.5h12v1.5H2zm0 3.75h12v1.5H2zM2 11h12v1.5H2z"/></svg>"##;
-const RAW_HISTORY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="#f4f6fa" d="M8 2a6 6 0 1 0 6 6h-1.5A4.5 4.5 0 1 1 8 3.5V6l3-2.5L8 1v1zm-.75 3v3.5l2.75 1.65.75-1.23-2-1.2V5h-1.5z"/></svg>"##;
-const RAW_CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="#f4f6fa" d="M4.2 3.1 8 6.9l3.8-3.8 1.1 1.1L9.1 8l3.8 3.8-1.1 1.1L8 9.1l-3.8 3.8-1.1-1.1L6.9 8 3.1 4.2z"/></svg>"##;
-const RAW_TRASH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="#f4f6fa" d="M6 2h4l.5 1H13v1.5H3V3h2.5L6 2zm-2 3.5h8l-.6 8.2a1 1 0 0 1-1 .8H5.6a1 1 0 0 1-1-.8L4 5.5z"/></svg>"##;
-const RAW_SEARCH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="#f4f6fa" d="M6.8 2a4.8 4.8 0 1 0 3.04 8.51l3.33 3.33 1.06-1.06-3.33-3.33A4.8 4.8 0 0 0 6.8 2zm0 1.5a3.3 3.3 0 1 1 0 6.6 3.3 3.3 0 0 1 0-6.6z"/></svg>"##;
-const RAW_SAVE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="#f4f6fa" d="M3 2h8l2 2v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm2 1.5v3h5v-3H5zm0 6v3h6v-3H5z"/></svg>"##;
+const RAW_MENU: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M2 3.5h12v1.5H2zm0 3.75h12v1.5H2zM2 11h12v1.5H2z"/></svg>"##;
+const RAW_HISTORY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M8 2a6 6 0 1 0 6 6h-1.5A4.5 4.5 0 1 1 8 3.5V6l3-2.5L8 1v1zm-.75 3v3.5l2.75 1.65.75-1.23-2-1.2V5h-1.5z"/></svg>"##;
+const RAW_CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M4.2 3.1 8 6.9l3.8-3.8 1.1 1.1L9.1 8l3.8 3.8-1.1 1.1L8 9.1l-3.8 3.8-1.1-1.1L6.9 8 3.1 4.2z"/></svg>"##;
+const RAW_TRASH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M6 2h4l.5 1H13v1.5H3V3h2.5L6 2zm-2 3.5h8l-.6 8.2a1 1 0 0 1-1 .8H5.6a1 1 0 0 1-1-.8L4 5.5z"/></svg>"##;
+const RAW_SEARCH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M6.8 2a4.8 4.8 0 1 0 3.04 8.51l3.33 3.33 1.06-1.06-3.33-3.33A4.8 4.8 0 0 0 6.8 2zm0 1.5a3.3 3.3 0 1 1 0 6.6 3.3 3.3 0 0 1 0-6.6z"/></svg>"##;
+const RAW_SAVE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M3 2h8l2 2v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm2 1.5v3h5v-3H5zm0 6v3h6v-3H5z"/></svg>"##;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -169,13 +169,26 @@ impl Icon {
 
     pub fn tinted_markup(self, hex_color: &str) -> String {
         let raw = self.raw_svg();
-        // Symbolic GNOME/Adwaita SVGs typically use `#222222`, `#2e3436`, `currentColor`, or omit fill.
+        // Symbolic GNOME/GTK4 (Grappa) SVGs use `url("#gpa:foreground") rgb(0,0,0)`,
+        // `url(#gpa:foreground) #000000`, `rgb(0,0,0)`, `foreground`, `#222222`,
+        // `#2e3436`, `#000`/`#000000`, `currentColor`, or omit fill.
         let mut s = raw
+            .replace("url(&quot;#gpa:foreground&quot;) rgb(0,0,0)", hex_color)
+            .replace("url(\"#gpa:foreground\") rgb(0,0,0)", hex_color)
+            .replace("url(#gpa:foreground) #000000", hex_color)
+            .replace("url(#gpa:foreground) #000", hex_color)
+            .replace("rgb(0,0,0)", hex_color)
+            .replace("rgb(0, 0, 0)", hex_color)
+            .replace("fill=\"foreground\"", &format!("fill=\"{hex_color}\""))
+            .replace("fill='foreground'", &format!("fill='{hex_color}'"))
+            .replace("stroke=\"foreground\"", &format!("stroke=\"{hex_color}\""))
+            .replace("stroke='foreground'", &format!("stroke='{hex_color}'"))
             .replace("#222222", hex_color)
             .replace("#222", hex_color)
             .replace("#2e3436", hex_color)
             .replace("#000000", hex_color)
             .replace("#000", hex_color)
+            .replace("#f4f6fa", hex_color)
             .replace("currentColor", hex_color);
         if !s.contains("fill=") {
             s = s.replacen("<svg", &format!("<svg fill=\"{hex_color}\""), 1);
@@ -185,17 +198,87 @@ impl Icon {
 }
 
 pub fn icon(which: Icon, size_px: f32) -> Svg {
-    svg(which.tinted_markup("#f4f6fa"))
+    svg(ImageSrc::svg_markup(&which.tinted_markup("#f4f6fa")))
         .w(px(size_px))
         .h(px(size_px))
 }
 
 pub fn icon_colored(which: Icon, size_px: f32, hex_color: &str) -> Svg {
-    svg(which.tinted_markup(hex_color))
+    svg(ImageSrc::svg_markup(&which.tinted_markup(hex_color)))
         .w(px(size_px))
         .h(px(size_px))
 }
 
 pub fn app_logo(size_px: f32) -> Svg {
-    svg(APP_LOGO_SVG).w(px(size_px)).h(px(size_px))
+    svg(ImageSrc::svg_markup(APP_LOGO_SVG))
+        .w(px(size_px))
+        .h(px(size_px))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL_ICONS: [Icon; 39] = [
+        Icon::Play,
+        Icon::Pause,
+        Icon::Prev,
+        Icon::Next,
+        Icon::VolMute,
+        Icon::VolLow,
+        Icon::VolMid,
+        Icon::VolMax,
+        Icon::VolOver,
+        Icon::Subs,
+        Icon::SubsOff,
+        Icon::Audio,
+        Icon::AudioOff,
+        Icon::Video,
+        Icon::Chapters,
+        Icon::Shuffle,
+        Icon::AbLoop,
+        Icon::Repeat,
+        Icon::RepeatFile,
+        Icon::Playlist,
+        Icon::Options,
+        Icon::Fullscreen,
+        Icon::Restore,
+        Icon::Undo,
+        Icon::RotateLeft,
+        Icon::RotateRight,
+        Icon::FlipH,
+        Icon::FlipV,
+        Icon::Folder,
+        Icon::Globe,
+        Icon::AudioGeneric,
+        Icon::VideoGeneric,
+        Icon::ListAdd,
+        Icon::Menu,
+        Icon::History,
+        Icon::Close,
+        Icon::Trash,
+        Icon::Search,
+        Icon::Save,
+    ];
+
+    #[test]
+    fn all_svgs_encode_as_valid_data_uris_and_parse() {
+        assert!(!ImageSrc::svg_markup(APP_LOGO_SVG).is_empty());
+        nsh_core::svg::drawing(APP_LOGO_SVG).expect("parse app logo SVG");
+
+        for ic in ALL_ICONS {
+            let tinted = ic.tinted_markup("#f4f6fa");
+            assert!(
+                !tinted.contains("gpa:foreground") && !tinted.contains("rgb(0,0,0)"),
+                "unreplaced dark foreground in {ic:?}"
+            );
+            assert!(!ImageSrc::svg_markup(&tinted).is_empty());
+            nsh_core::svg::drawing(&tinted).unwrap_or_else(|e| panic!("parse {ic:?}: {e}"));
+        }
+
+        // Verify dark tinting works for light-pill icons (e.g. Watch History).
+        let dark_history = Icon::History.tinted_markup("#0a0a0c");
+        assert!(dark_history.contains("#0a0a0c"));
+        assert!(!dark_history.contains("currentColor"));
+    }
 }
