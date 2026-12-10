@@ -25,7 +25,7 @@ use crate::{
 pub(super) enum CommandOutcome {
     Handled,
     /// `apply_settings` was applied to libmpv; platform backend may also apply platform toggles.
-    SettingsApplied(CineSettings),
+    SettingsApplied(#[cfg_attr(not(target_os = "linux"), allow(dead_code))] CineSettings),
     /// The app requested quitting after watch-later handling.
     QuitRequested { force_watch_later: bool },
     /// Platform-specific command (e.g., chrome visibility, native dialogs, auto-resize).
