@@ -85,7 +85,7 @@ jobs:
           ASSET: ${{ matrix.asset }}
         run: |
           stage="$RUNNER_TEMP/stage/cine-h"
-          mkdir -p "$stage" assets
+          mkdir -p "$stage" dist
           cp target/release/cine-h "$stage/cine-h"
           strip "$stage/cine-h" || true
           chmod +x "$stage/cine-h"
@@ -104,9 +104,9 @@ jobs:
           MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;audio/mpeg;audio/flac;audio/ogg;audio/mp4;
           StartupWMClass=io.dongfengweixiao.cine
           EOF
-          tar -C "$RUNNER_TEMP/stage" -czf "assets/$ASSET" cine-h
-          cp "assets/$ASSET" "assets/cine-h-${APP_VERSION}-linux-x86_64.tar.gz"
-          ls -lh assets
+          tar -C "$RUNNER_TEMP/stage" -czf "dist/$ASSET" cine-h
+          cp "dist/$ASSET" "dist/cine-h-${APP_VERSION}-linux-x86_64.tar.gz"
+          ls -lh dist
 
       - name: Package macOS app bundle
         if: matrix.target == 'macos'
@@ -114,7 +114,7 @@ jobs:
           ASSET: ${{ matrix.asset }}
         run: |
           app="$RUNNER_TEMP/stage/Cine H.app"
-          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks" assets
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks" dist
           cp target/release/cine-h "$app/Contents/MacOS/cine-h"
           chmod +x "$app/Contents/MacOS/cine-h"
           cp assets/icons/apps/io.dongfengweixiao.cine.svg "$app/Contents/Resources/io.dongfengweixiao.cine.svg"
@@ -168,9 +168,9 @@ jobs:
           # Ad-hoc sign bundled frameworks and app bundle so macOS verifies integrity.
           codesign --force --deep --sign - "$app"
 
-          ditto -c -k --keepParent "$app" "assets/$ASSET"
-          cp "assets/$ASSET" "assets/cine-h-${APP_VERSION}-macos-arm64.zip"
-          ls -lh assets
+          ditto -c -k --keepParent "$app" "dist/$ASSET"
+          cp "dist/$ASSET" "dist/cine-h-${APP_VERSION}-macos-arm64.zip"
+          ls -lh dist
 
       - name: Verify the macOS package
         if: matrix.target == 'macos'
@@ -178,7 +178,7 @@ jobs:
           ASSET: ${{ matrix.asset }}
         run: |
           app="$RUNNER_TEMP/verify/Cine H.app"
-          ditto -x -k "assets/$ASSET" "$RUNNER_TEMP/verify"
+          ditto -x -k "dist/$ASSET" "$RUNNER_TEMP/verify"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
           lipo "$app/Contents/MacOS/$executable" -verify_arch arm64
           codesign --verify --deep --strict "$app"
@@ -190,22 +190,22 @@ jobs:
           ASSET: ${{ matrix.asset }}
         run: |
           $stage = Join-Path $env:RUNNER_TEMP "stage\Cine H"
-          New-Item -ItemType Directory -Force -Path $stage, "assets" | Out-Null
+          New-Item -ItemType Directory -Force -Path $stage, "dist" | Out-Null
           Copy-Item "target\release\cine-h.exe" (Join-Path $stage "cine-h.exe") -Force
           $dllName = if ($env:MPV_DLL_NAME) { $env:MPV_DLL_NAME } else { "libmpv-2.dll" }
           Copy-Item (Join-Path $env:MPV_LIB_DIR $dllName) (Join-Path $stage $dllName) -Force
           Copy-Item "assets\icons\apps\io.dongfengweixiao.cine.svg" (Join-Path $stage "io.dongfengweixiao.cine.svg") -Force
           Copy-Item "README.md" (Join-Path $stage "README.md") -Force
           if (Test-Path "LICENSE") { Copy-Item "LICENSE" (Join-Path $stage "LICENSE") -Force }
-          $outZip = Join-Path "assets" $env:ASSET
+          $outZip = Join-Path "dist" $env:ASSET
           Compress-Archive -Path $stage -DestinationPath $outZip -Force
-          Copy-Item $outZip (Join-Path "assets" "cine-h-$($env:APP_VERSION)-windows-x86_64.zip") -Force
-          Get-ChildItem "assets"
+          Copy-Item $outZip (Join-Path "dist" "cine-h-$($env:APP_VERSION)-windows-x86_64.zip") -Force
+          Get-ChildItem "dist"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: assets/
+          path: dist/
           if-no-files-found: error
 
   publish:
@@ -217,7 +217,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: assets
+          path: dist
           merge-multiple: true
 
       - name: Publish the release
@@ -225,7 +225,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          cd assets
+          cd dist
           sha256sum * > sha256sums
           cat sha256sums
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
