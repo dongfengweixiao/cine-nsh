@@ -3,7 +3,7 @@
 use nsh_core::{element::ImageSrc, prelude::*};
 
 pub const APP_LOGO_SVG: &str =
-    include_str!("../../assets/icons/apps/io.github.diegopvlk.Cine.svg");
+    include_str!("../../assets/icons/apps/io.dongfengweixiao.cine.svg");
 
 const RAW_PLAY: &str =
     include_str!("../../assets/icons/actions/cine-playback-start-symbolic.svg");
@@ -79,13 +79,19 @@ const RAW_ISO: &str = include_str!("../../assets/icons/actions/cine-iso-symbolic
 const RAW_PLAYLIST_M3U: &str =
     include_str!("../../assets/icons/actions/cine-playlist-m3u-symbolic.svg");
 const RAW_WARNING: &str = include_str!("../../assets/icons/actions/cine-warning-symbolic.svg");
+const RAW_PLAY_OR_SUB: &str =
+    include_str!("../../assets/icons/actions/cine-play-or-sub-symbolic.svg");
 
 const RAW_MENU: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M2 3.5h12v1.5H2zm0 3.75h12v1.5H2zM2 11h12v1.5H2z"/></svg>"##;
-const RAW_HISTORY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M8 2a6 6 0 1 0 6 6h-1.5A4.5 4.5 0 1 1 8 3.5V6l3-2.5L8 1v1zm-.75 3v3.5l2.75 1.65.75-1.23-2-1.2V5h-1.5z"/></svg>"##;
+const RAW_HISTORY: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M8 2.25a5.75 5.75 0 1 1-5.75 5.75A5.75 5.75 0 0 1 8 2.25Zm0 2.5V8l2.25 1.5"/></svg>"##;
 const RAW_CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M4.2 3.1 8 6.9l3.8-3.8 1.1 1.1L9.1 8l3.8 3.8-1.1 1.1L8 9.1l-3.8 3.8-1.1-1.1L6.9 8 3.1 4.2z"/></svg>"##;
 const RAW_TRASH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M6 2h4l.5 1H13v1.5H3V3h2.5L6 2zm-2 3.5h8l-.6 8.2a1 1 0 0 1-1 .8H5.6a1 1 0 0 1-1-.8L4 5.5z"/></svg>"##;
+const RAW_CLEAR_ALL: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M5.75 5.75 10.25 10.25M10.25 5.75 5.75 10.25"/></svg>"##;
 const RAW_SEARCH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M6.8 2a4.8 4.8 0 1 0 3.04 8.51l3.33 3.33 1.06-1.06-3.33-3.33A4.8 4.8 0 0 0 6.8 2zm0 1.5a3.3 3.3 0 1 1 0 6.6 3.3 3.3 0 0 1 0-6.6z"/></svg>"##;
-const RAW_SAVE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M3 2h8l2 2v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm2 1.5v3h5v-3H5zm0 6v3h6v-3H5z"/></svg>"##;
+const RAW_SAVE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M8 2.5v7.5m0 0L5 7m3 3 3-3M3 13h10"/></svg>"##;
+const RAW_CHEVRON_DOWN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>"##;
+const RAW_CHEVRON_RIGHT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6.25 4.5 9.75 8l-3.5 3.5"/></svg>"##;
+const RAW_SPINNER: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32"><circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="3"/><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" d="M16 5a11 11 0 0 1 11 11"/></svg>"##;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -127,12 +133,17 @@ pub enum Icon {
     Iso,
     PlaylistM3u,
     Warning,
+    PlayOrSub,
     Menu,
     History,
     Close,
     Trash,
+    ClearAll,
     Search,
     Save,
+    ChevronDown,
+    ChevronRight,
+    Spinner,
 }
 
 impl Icon {
@@ -176,24 +187,31 @@ impl Icon {
             Self::Iso => RAW_ISO,
             Self::PlaylistM3u => RAW_PLAYLIST_M3U,
             Self::Warning => RAW_WARNING,
+            Self::PlayOrSub => RAW_PLAY_OR_SUB,
             Self::Menu => RAW_MENU,
             Self::History => RAW_HISTORY,
             Self::Close => RAW_CLOSE,
             Self::Trash => RAW_TRASH,
+            Self::ClearAll => RAW_CLEAR_ALL,
             Self::Search => RAW_SEARCH,
             Self::Save => RAW_SAVE,
+            Self::ChevronDown => RAW_CHEVRON_DOWN,
+            Self::ChevronRight => RAW_CHEVRON_RIGHT,
+            Self::Spinner => RAW_SPINNER,
         }
     }
 
     pub fn tinted_markup(self, hex_color: &str) -> String {
         let raw = self.raw_svg();
-        // Symbolic GNOME/GTK4 (Grappa) SVGs use `url("#gpa:foreground") rgb(0,0,0)`,
-        // `url(#gpa:foreground) #000000`, `rgb(0,0,0)`, `foreground`, `#222222`,
-        // `#2e3436`, `#000`/`#000000`, `currentColor`, or omit fill.
+        // Symbolic GNOME/GTK4 (Grappa) SVGs encode foreground references with `gpa:*` attributes
+        // and multi-state paths (`gpa:state`, `gpa:states="filled"` vs `"outline"` vs `"none"`).
         let mut s = raw
             .replace("url(&quot;#gpa:foreground&quot;) rgb(0,0,0)", hex_color)
             .replace("url(\"#gpa:foreground\") rgb(0,0,0)", hex_color)
+            .replace("url('#gpa:foreground') rgb(0,0,0)", hex_color)
             .replace("url(#gpa:foreground) rgb(0,0,0)", hex_color)
+            .replace("url(&quot;#gpa:foreground&quot;) #000000", hex_color)
+            .replace("url(\"#gpa:foreground\") #000000", hex_color)
             .replace("url(#gpa:foreground) #000000", hex_color)
             .replace("url(#gpa:foreground) #000", hex_color)
             .replace("rgb(0,0,0)", hex_color)
@@ -209,11 +227,75 @@ impl Icon {
             .replace("#000", hex_color)
             .replace("#f4f6fa", hex_color)
             .replace("currentColor", hex_color);
-        if !s.contains("fill=") {
-            s = s.replacen("<svg", &format!("<svg fill=\"{hex_color}\""), 1);
+
+        // Respect Grappa initial state for dual-state outline/filled icons and `gpa:states="none"`,
+        // and ensure `gpa:fill="foreground"` paths have an explicit foreground `fill="..."` attribute.
+        let hide_filled = s.contains("gpa:state=\"0\"") && s.contains("gpa:state-names=\"outline");
+        let hide_outline = s.contains("gpa:state=\"1\"") && !s.contains("gpa:state-names=");
+        s = normalize_grappa_paths(&s, hex_color, hide_filled, hide_outline);
+
+        // Ensure `<svg>` itself carries the foreground fill for any bare paths.
+        if let Some(svg_start) = s.find("<svg")
+            && let Some(rel_end) = s[svg_start..].find('>')
+        {
+            let tag = &s[svg_start..svg_start + rel_end];
+            if !tag.contains(" fill=") {
+                s = s.replacen("<svg", &format!("<svg fill=\"{hex_color}\""), 1);
+            }
         }
         s
     }
+}
+
+fn normalize_grappa_paths(
+    svg: &str,
+    hex_color: &str,
+    hide_filled: bool,
+    hide_outline: bool,
+) -> String {
+    let mut out = String::with_capacity(svg.len() + 64);
+    let mut rest = svg;
+    while let Some(lt) = rest.find('<') {
+        out.push_str(&rest[..lt]);
+        let after = &rest[lt..];
+        let Some(gt) = after.find('>') else {
+            out.push_str(after);
+            return out;
+        };
+        let tag = &after[..=gt];
+        if tag.starts_with("<path") || tag.starts_with("<circle") || tag.starts_with("<rect") {
+            let needs_fill = (tag.contains("gpa:fill=\"foreground\"")
+                || tag.contains("gpa:fill='foreground'"))
+                && !tag.contains(" fill=");
+            let should_hide = !tag.contains("visibility=")
+                && (tag.contains("gpa:states=\"none\"")
+                    || tag.contains("gpa:states='none'")
+                    || (hide_filled && tag.contains("gpa:states=\"filled\""))
+                    || (hide_outline && tag.contains("gpa:states=\"outline\"")));
+            if needs_fill || should_hide {
+                let insert_pos = if tag.ends_with("/>") {
+                    tag.len() - 2
+                } else {
+                    tag.len() - 1
+                };
+                out.push_str(&tag[..insert_pos]);
+                if needs_fill {
+                    out.push_str(&format!(" fill=\"{hex_color}\""));
+                }
+                if should_hide {
+                    out.push_str(" visibility=\"hidden\"");
+                }
+                out.push_str(&tag[insert_pos..]);
+            } else {
+                out.push_str(tag);
+            }
+        } else {
+            out.push_str(tag);
+        }
+        rest = &after[gt + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 pub fn icon(which: Icon, size_px: f32) -> Svg {
@@ -238,7 +320,7 @@ pub fn app_logo(size_px: f32) -> Svg {
 mod tests {
     use super::*;
 
-    const ALL_ICONS: [Icon; 44] = [
+    const ALL_ICONS: [Icon; 49] = [
         Icon::Play,
         Icon::Pause,
         Icon::Prev,
@@ -277,12 +359,17 @@ mod tests {
         Icon::Iso,
         Icon::PlaylistM3u,
         Icon::Warning,
+        Icon::PlayOrSub,
         Icon::Menu,
         Icon::History,
         Icon::Close,
         Icon::Trash,
+        Icon::ClearAll,
         Icon::Search,
         Icon::Save,
+        Icon::ChevronDown,
+        Icon::ChevronRight,
+        Icon::Spinner,
     ];
 
     #[test]

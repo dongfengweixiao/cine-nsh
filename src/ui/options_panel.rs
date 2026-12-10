@@ -1,8 +1,5 @@
-//! Video Options popover matching original Cine's `src/options.blp` & `src/options.py`.
-//!
-//! Controls: Reset All, Aspect Ratio dropdown, Crop dropdown, Rotate Left/Right,
-//! Flip H/V (GLSL shaders), Zoom, Contrast, Brightness, Gamma, Saturation, Hue,
-//! Subtitle Delay, Audio Delay, and Playback Speed.
+//! Video Options popover aligned pixel-for-pixel with original Cine's `src/options.blp`,
+//! `src/options.py`, and `orig_pop_options.png`.
 
 use nsh_core::prelude::*;
 
@@ -12,43 +9,36 @@ use crate::{
     ui::{
         icons::{Icon, icon},
         theme::{
-            ACCENT, BG_ELEVATED, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, c_rgb, c_rgba,
-            popover_bg, separator_line,
+            ACCENT, BG_ELEVATED, TEXT_MUTED, TEXT_PRIMARY, c_rgb, c_rgba, drop_shadow, popover_bg,
         },
     },
 };
 
 pub fn options_panel(state: CineState) -> View {
     view()
-        .w(px(348.0))
-        .h(move || px((window().height.0 - 144.0).clamp(220.0, 540.0)))
-        .p(px(12.0))
+        .w(px(314.0))
+        .h(move || px((window().height.0 - 90.0).clamp(220.0, 492.0)))
+        .p(px(10.0))
         .rounded_xl()
         .bg(popover_bg())
         .border_1()
-        .border_color(c_rgba(0xFFFFFF, 0.14))
+        .border_color(c_rgba(0xFFFFFF, 0.08))
+        .shadow(drop_shadow(c_rgba(0x000000, 0.45), 14.0, 4.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(5.0))
         .on_press(move |_: &PressEvent| {
             state.options_dropdown.set(None);
         })
-        // Top full-width Reset All button (matches `options.blp`)
+        // Top full-width Reset All button (always full opacity, matching `orig_pop_options.png`)
         .child(
             view()
                 .w_full()
-                .py(px(8.0))
+                .h(px(30.0))
                 .rounded_lg()
                 .bg(c_rgba(0xFFFFFF, 0.10))
-                .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
+                .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
                 .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
-                .opacity(move || {
-                    if state.options.get().has_any_modified(state.speed.get()) {
-                        1.0_f32
-                    } else {
-                        0.45_f32
-                    }
-                })
                 .flex()
                 .items_center()
                 .justify_center()
@@ -57,26 +47,23 @@ pub fn options_panel(state: CineState) -> View {
                 .label(state.t("Reset All"))
                 .on_press(move |_: &PressEvent| {
                     state.options_dropdown.set(None);
-                    if state.options.get_untracked().has_any_modified(state.speed.get_untracked()) {
-                        state.reset_all_options();
-                    }
+                    state.reset_all_options();
                 })
                 .child(
                     text(move || state.t("Reset All"))
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::BOLD)
                         .text_color(c_rgb(TEXT_PRIMARY)),
                 ),
         )
-        .child(separator_line())
         .child(
             scroll().flex_1().child(
                 view()
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
-                    .pb(px(4.0))
+                    .gap(px(4.5))
+                    .pb(px(2.0))
                     // Aspect Ratio dropdown
                     .child(dropdown_row(
                         state,
@@ -276,7 +263,7 @@ pub fn options_panel(state: CineState) -> View {
                         "Decrease Subtitle Delay",
                         "Increase Subtitle Delay",
                         move || state.options.get().sub_delay.abs() > 0.001,
-                        move || format!("{:.1}s", state.options.get().sub_delay),
+                        move || format!("{:.1}", state.options.get().sub_delay),
                         move || state.set_sub_delay(0.0),
                         move || state.set_sub_delay(state.options.get_untracked().sub_delay - 0.1),
                         move || state.set_sub_delay(state.options.get_untracked().sub_delay + 0.1),
@@ -289,7 +276,7 @@ pub fn options_panel(state: CineState) -> View {
                         "Decrease Audio Delay",
                         "Increase Audio Delay",
                         move || state.options.get().audio_delay.abs() > 0.001,
-                        move || format!("{:.1}s", state.options.get().audio_delay),
+                        move || format!("{:.1}", state.options.get().audio_delay),
                         move || state.set_audio_delay(0.0),
                         move || {
                             state.set_audio_delay(state.options.get_untracked().audio_delay - 0.1)
@@ -306,7 +293,7 @@ pub fn options_panel(state: CineState) -> View {
                         "Decrease Playback Speed",
                         "Increase Playback Speed",
                         move || (state.speed.get() - 1.0).abs() > 0.001,
-                        move || format!("{:.2}x", state.speed.get()),
+                        move || format!("{:.2}", state.speed.get()),
                         move || state.set_speed(1.0),
                         move || state.set_speed(state.speed.get_untracked() - 0.25),
                         move || state.set_speed(state.speed.get_untracked() + 0.25),
@@ -323,13 +310,13 @@ fn reset_btn(
     view()
         .w(px(26.0))
         .h(px(26.0))
-        .rounded_md()
+        .rounded_lg()
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .opacity(move || if dirty() { 1.0_f32 } else { 0.35_f32 })
-        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.12)))
+        .opacity(move || if dirty() { 1.0_f32 } else { 0.40_f32 })
+        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.14)))
         .role(AccessibilityRole::Button)
         .label(a11y_label.into())
         .on_press(move |_: &PressEvent| {
@@ -340,18 +327,20 @@ fn reset_btn(
         .child(icon(Icon::Undo, 14.0))
 }
 
+/// Exact `50px` wide button matching `options.py:109-110` so `50 + 8 + 50 = 108px`
+/// aligns seamlessly with the `108px` dropdowns and Rotate/Flip pairs.
 fn spin_step_btn(
     glyph: &'static str,
     a11y_label: impl Into<String>,
     on_click: impl Fn() + 'static,
 ) -> View {
     view()
-        .w(px(40.0))
-        .h(px(28.0))
-        .rounded_md()
+        .w(px(50.0))
+        .h(px(27.0))
+        .rounded_lg()
         .bg(c_rgba(0xFFFFFF, 0.10))
-        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
-        .active(|s| s.bg(c_rgba(ACCENT, 0.72)))
+        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
+        .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
         .flex()
         .items_center()
         .justify_center()
@@ -361,7 +350,7 @@ fn spin_step_btn(
         .on_press(move |_: &PressEvent| on_click())
         .child(
             text(glyph)
-                .text_size(px(14.0))
+                .text_size(px(15.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(c_rgb(TEXT_PRIMARY)),
         )
@@ -402,25 +391,25 @@ fn dropdown_row(
                         .child(reset_btn(state.t(reset_label), dirty, on_reset))
                         .child(
                             text(move || state.t(label))
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::BOLD)
                                 .text_color(c_rgb(TEXT_PRIMARY)),
                         ),
                 )
                 .child(
                     view()
                         .w(px(108.0))
-                        .h(px(28.0))
+                        .h(px(27.0))
                         .px(px(10.0))
-                        .rounded_md()
+                        .rounded_lg()
                         .bg(move || {
                             if state.options_dropdown.get() == Some(key) {
-                                c_rgba(0xFFFFFF, 0.20)
+                                c_rgba(0xFFFFFF, 0.18)
                             } else {
                                 c_rgba(0xFFFFFF, 0.10)
                             }
                         })
-                        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
+                        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -439,21 +428,11 @@ fn dropdown_row(
                         })
                         .child(
                             text(value_text)
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c_rgb(TEXT_PRIMARY)),
                         )
-                        .child(
-                            text(move || {
-                                if state.options_dropdown.get() == Some(key) {
-                                    "▴"
-                                } else {
-                                    "▾"
-                                }
-                            })
-                            .text_size(px(11.0))
-                            .text_color(c_rgb(TEXT_SECONDARY)),
-                        ),
+                        .child(icon(Icon::ChevronDown, 13.0).opacity(0.85)),
                 ),
         )
         .child(when(
@@ -465,7 +444,7 @@ fn dropdown_row(
                     .rounded_lg()
                     .bg(c_rgb(BG_ELEVATED))
                     .border_1()
-                    .border_color(c_rgba(0xFFFFFF, 0.12))
+                    .border_color(c_rgba(0xFFFFFF, 0.10))
                     .flex()
                     .flex_row()
                     .flex_wrap()
@@ -488,14 +467,14 @@ fn dropdown_row(
                             .py(px(5.0))
                             .rounded_md()
                             .bg(if is_sel {
-                                c_rgba(ACCENT, 0.35)
+                                c_rgba(0xFFFFFF, 0.22)
                             } else {
                                 c_rgba(0xFFFFFF, 0.06)
                             })
                             .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
                             .border_1()
                             .border_color(if is_sel {
-                                c_rgba(ACCENT, 0.85)
+                                c_rgba(0xFFFFFF, 0.35)
                             } else {
                                 c_rgba(0xFFFFFF, 0.0)
                             })
@@ -508,9 +487,9 @@ fn dropdown_row(
                             })
                             .child(
                                 text(preset_text)
-                                    .text_size(px(12.0))
+                                    .text_size(px(12.5))
                                     .font_weight(if is_sel {
-                                        FontWeight::SEMIBOLD
+                                        FontWeight::BOLD
                                     } else {
                                         FontWeight::NORMAL
                                     })
@@ -543,7 +522,7 @@ fn stepper_row(
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .child(
             view()
                 .flex()
@@ -553,8 +532,8 @@ fn stepper_row(
                 .child(reset_btn(state.t(reset_label), dirty, on_reset))
                 .child(
                     text(move || state.t(label))
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::BOLD)
                         .text_color(c_rgb(TEXT_PRIMARY)),
                 ),
         )
@@ -563,18 +542,19 @@ fn stepper_row(
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(
                     view()
-                        .w(px(48.0))
+                        .min_w(px(42.0))
                         .flex()
-                        .items_end()
-                        .justify_center()
+                        .flex_row()
+                        .items_center()
+                        .justify_end()
                         .child(
                             text(value_text)
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(c_rgb(TEXT_SECONDARY)),
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(c_rgb(TEXT_PRIMARY)),
                         ),
                 )
                 .child(spin_step_btn("−", state.t(dec_label), on_dec))
@@ -615,13 +595,13 @@ fn action_pair_row(
                 .child(reset_btn(state.t(reset_label), dirty, on_reset))
                 .child(
                     text(move || state.t(label))
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::BOLD)
                         .text_color(c_rgb(TEXT_PRIMARY)),
                 )
                 .child(
                     text(move || badge().unwrap_or_default())
-                        .text_size(px(11.0))
+                        .text_size(px(11.5))
                         .text_color(c_rgb(TEXT_MUTED)),
                 ),
         )
@@ -634,17 +614,17 @@ fn action_pair_row(
                 .child(
                     view()
                         .w(px(50.0))
-                        .h(px(28.0))
-                        .rounded_md()
+                        .h(px(27.0))
+                        .rounded_lg()
                         .bg(move || {
                             if left_active() {
-                                c_rgba(ACCENT, 0.45)
+                                c_rgba(ACCENT, 0.35)
                             } else {
                                 c_rgba(0xFFFFFF, 0.10)
                             }
                         })
-                        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
-                        .active(|s| s.bg(c_rgba(ACCENT, 0.72)))
+                        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
+                        .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -657,17 +637,17 @@ fn action_pair_row(
                 .child(
                     view()
                         .w(px(50.0))
-                        .h(px(28.0))
-                        .rounded_md()
+                        .h(px(27.0))
+                        .rounded_lg()
                         .bg(move || {
                             if right_active() {
-                                c_rgba(ACCENT, 0.45)
+                                c_rgba(ACCENT, 0.35)
                             } else {
                                 c_rgba(0xFFFFFF, 0.10)
                             }
                         })
-                        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
-                        .active(|s| s.bg(c_rgba(ACCENT, 0.72)))
+                        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
+                        .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
                         .flex()
                         .items_center()
                         .justify_center()

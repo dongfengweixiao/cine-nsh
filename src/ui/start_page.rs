@@ -1,14 +1,17 @@
 //! Cine start page shown when no media is loaded (`idle-active == true`).
+//! Aligned with `Cine/src/window.blp:447-512` and `orig_start.png`.
 
 use nsh_core::prelude::*;
 
 use crate::{
+    config::APP_NAME,
     state::{ActiveModal, CineState},
     ui::{
+        components::{primary_pill_button, secondary_pill_button},
         icons::{Icon, app_logo, icon_colored},
         theme::{
-            BG_CANVAS, BG_START_BOTTOM, CINE_LIGHT_PILL, CINE_LIGHT_PILL_HOVER, TEXT_PRIMARY,
-            TEXT_SECONDARY, c_rgb, primary_pill_button, secondary_pill_button,
+            BG_CANVAS, BG_START_BOTTOM, CINE_LIGHT_PILL, CINE_LIGHT_PILL_HOVER, TEXT_PRIMARY, c_rgb,
+            c_rgba,
         },
     },
 };
@@ -26,42 +29,42 @@ pub fn start_page(state: CineState) -> View {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(16.0))
+        .gap(px(18.0))
         .p(px(28.0))
-        .pt(px(46.0))
-        .child(app_logo(96.0))
+        .pt(px(48.0))
+        .child(app_logo(120.0))
         .child(
             view()
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(
-                    text("Cine")
-                        .text_size(px(28.0))
+                    text(APP_NAME)
+                        .text_size(px(25.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(c_rgb(TEXT_PRIMARY)),
                 )
                 .child(
                     text(move || state.t("Drag and drop files here"))
-                        .text_size(px(14.0))
-                        .text_color(c_rgb(TEXT_SECONDARY)),
+                        .text_size(px(14.5))
+                        .text_color(c_rgba(TEXT_PRIMARY, 0.88)),
                 ),
         )
         .child(
             view()
-                .w(px(230.0))
+                .w(px(196.0))
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
-                .pt(px(8.0))
+                .gap(px(12.0))
+                .pt(px(10.0))
                 .child(
                     view()
                         .w_full()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(5.0))
                         .child(
                             primary_pill_button(state.t("Open…"), move || {
                                 state.prompt_open_files(false);
@@ -70,8 +73,8 @@ pub fn start_page(state: CineState) -> View {
                         )
                         .child(
                             view()
-                                .w(px(42.0))
-                                .h(px(42.0))
+                                .w(px(44.0))
+                                .h(px(44.0))
                                 .rounded_full()
                                 .bg(c_rgb(CINE_LIGHT_PILL))
                                 .hover(|s| s.bg(c_rgb(CINE_LIGHT_PILL_HOVER)))
@@ -85,7 +88,7 @@ pub fn start_page(state: CineState) -> View {
                                 .on_press(move |_: &PressEvent| {
                                     state.open_modal(ActiveModal::History);
                                 })
-                                .child(icon_colored(Icon::History, 18.0, "#0a0a0c")),
+                                .child(icon_colored(Icon::History, 18.0, "#000000")),
                         ),
                 )
                 .child(

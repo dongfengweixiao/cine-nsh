@@ -1,17 +1,23 @@
 [package]
 name = "cine-nsh"
-version = "0.1.0"
+version = "1.9.3"
 edition = "2024"
-description = "Cine video player refactored in Rust using the NSH (Native Shell) framework and libmpv"
+description = "Cine H video player built in Rust using the NSH (Native Shell) framework and libmpv"
 license = "GPL-3.0-or-later"
+
+[lib]
+name = "cine_nsh"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cine-h"
+path = "src/main.rs"
 
 [dependencies]
 nsh-core = { version = "0.8.1", features = ["animation", "svg"] }
 nsh-base = { version = "0.8.1", default-features = false }
 nsh-engine = { version = "0.8.1", default-features = false }
-nsh-platform-linux = { version = "0.8.1", default-features = false, features = ["svg"] }
 
-gtk4 = { version = "0.11", features = ["v4_14"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
@@ -19,6 +25,20 @@ env_logger = "0.11"
 chrono = "0.4"
 dirs = "6"
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "0.8.1", default-features = false, features = ["svg"] }
+gtk4 = { version = "0.11", features = ["v4_14"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "0.8.1", default-features = false, features = ["svg"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "0.8.1", default-features = false, features = ["svg"] }
+dispatch2 = "0.3"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDataProvider", "CGImage"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CATransaction"] }
 
 [dev-dependencies]
 nsh-testing = { version = "0.8.1", default-features = false }

@@ -1,6 +1,6 @@
-//! Safe Rust FFI bindings for `libmpv` 2.x client and OpenGL render context APIs.
+//! Safe Rust FFI bindings for `libmpv` 2.x client, OpenGL, and software render context APIs.
 //!
-//! ABI matches `/usr/include/mpv/client.h`, `render.h`, and `render_gl.h`.
+//! ABI matches `mpv/client.h`, `mpv/render.h`, and `mpv/render_gl.h`.
 
 #![allow(non_camel_case_types, dead_code)]
 
@@ -54,7 +54,13 @@ pub const MPV_RENDER_PARAM_OPENGL_FBO: c_int = 3;
 pub const MPV_RENDER_PARAM_FLIP_Y: c_int = 4;
 pub const MPV_RENDER_PARAM_X11_DISPLAY: c_int = 8;
 pub const MPV_RENDER_PARAM_WL_DISPLAY: c_int = 9;
+pub const MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
+pub const MPV_RENDER_PARAM_SW_SIZE: c_int = 17;
+pub const MPV_RENDER_PARAM_SW_FORMAT: c_int = 18;
+pub const MPV_RENDER_PARAM_SW_STRIDE: c_int = 19;
+pub const MPV_RENDER_PARAM_SW_POINTER: c_int = 20;
 
+#[cfg(target_os = "linux")]
 pub const GL_FRAMEBUFFER_BINDING: c_uint = 0x8CA6;
 
 #[repr(C)]
@@ -188,7 +194,10 @@ unsafe extern "C" {
         params: *mut mpv_render_param,
     ) -> c_int;
     fn mpv_render_context_free(ctx: *mut mpv_render_context);
+}
 
+#[cfg(target_os = "linux")]
+unsafe extern "C" {
     fn eglGetProcAddress(procname: *const c_char) -> *mut c_void;
     fn glGetIntegerv(pname: c_uint, data: *mut c_int);
 }
@@ -209,9 +218,12 @@ unsafe impl Sync for MpvClient {}
 impl MpvClient {
     pub fn create_uninitialized() -> Result<Self, String> {
         unsafe {
-            // libmpv requires LC_NUMERIC=C on Linux before mpv_create / mpv_initialize.
-            let c_locale = CString::new("C").unwrap();
-            libc::setlocale(libc::LC_NUMERIC, c_locale.as_ptr());
+            // libmpv requires LC_NUMERIC=C on Unix before mpv_create / mpv_initialize.
+            #[cfg(unix)]
+            {
+                let c_locale = CString::new("C").unwrap();
+                libc::setlocale(libc::LC_NUMERIC, c_locale.as_ptr());
+            }
 
             let handle = mpv_create();
             if handle.is_null() {
@@ -455,24 +467,7 @@ pub enum MpvEvent {
     Other(c_int),
 }
 
-// --- OpenGL Render Context ----------------------------------------------------------------
-
-pub enum DisplayHandle {
-    Wayland(*mut c_void),
-    X11(*mut c_void),
-    None,
-}
-
-/// Owned `mpv_render_context` bound to a `gtk4::GLArea`'s OpenGL context.
-pub struct MpvRenderContext {
-    ctx: *mut mpv_render_context,
-    _client: Arc<MpvClient>,
-    _callback_box: Option<*mut Box<dyn Fn() + Send + Sync>>,
-}
-
-unsafe extern "C" fn gl_get_proc_address(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
-    unsafe { eglGetProcAddress(name) }
-}
+// --- OpenGL Render Context (Linux) --------------------------------------------------------
 
 unsafe extern "C" fn render_update_trampoline(cb_ctx: *mut c_void) {
     if cb_ctx.is_null() {
@@ -482,6 +477,27 @@ unsafe extern "C" fn render_update_trampoline(cb_ctx: *mut c_void) {
     cb();
 }
 
+#[cfg(target_os = "linux")]
+pub enum DisplayHandle {
+    Wayland(*mut c_void),
+    X11(*mut c_void),
+    None,
+}
+
+/// Owned `mpv_render_context` bound to a `gtk4::GLArea`'s OpenGL context.
+#[cfg(target_os = "linux")]
+pub struct MpvRenderContext {
+    ctx: *mut mpv_render_context,
+    _client: Arc<MpvClient>,
+    _callback_box: Option<*mut Box<dyn Fn() + Send + Sync>>,
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" fn gl_get_proc_address(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+    unsafe { eglGetProcAddress(name) }
+}
+
+#[cfg(target_os = "linux")]
 impl MpvRenderContext {
     pub fn create(
         client: Arc<MpvClient>,
@@ -577,7 +593,132 @@ impl MpvRenderContext {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for MpvRenderContext {
+    fn drop(&mut self) {
+        if !self.ctx.is_null() {
+            unsafe {
+                mpv_render_context_set_update_callback(self.ctx, None, ptr::null_mut());
+                mpv_render_context_free(self.ctx);
+            }
+            self.ctx = ptr::null_mut();
+        }
+        if let Some(raw_cb) = self._callback_box.take() {
+            unsafe {
+                drop(Box::from_raw(raw_cb));
+            }
+        }
+    }
+}
+
+// --- Software Render Context (Windows / macOS / cross-platform) ---------------------------
+
+/// Owned `mpv_render_context` using `MPV_RENDER_API_TYPE_SW` (`"sw"`).
+///
+/// Renders scaled video frames (with hardware decoding via `hwdec=auto-copy`) directly into
+/// caller-provided 32-bit pixel buffers (`"bgr0"` for Direct2D or `"rgb0"` for CoreGraphics).
+pub struct MpvSwRenderContext {
+    ctx: *mut mpv_render_context,
+    _client: Arc<MpvClient>,
+    _callback_box: Option<*mut Box<dyn Fn() + Send + Sync>>,
+}
+
+// SAFETY: `mpv_render_context` with `MPV_RENDER_API_TYPE_SW` has no thread-bound GL context;
+// external synchronization (`Mutex`) guards concurrent calls to `render()` and `drop()`.
+unsafe impl Send for MpvSwRenderContext {}
+
+impl MpvSwRenderContext {
+    pub fn create(
+        client: Arc<MpvClient>,
+        on_update: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, String> {
+        let api_type = CString::new("sw").unwrap();
+        let mut params = [
+            mpv_render_param {
+                type_: MPV_RENDER_PARAM_API_TYPE,
+                data: api_type.as_ptr() as *mut c_void,
+            },
+            mpv_render_param {
+                type_: MPV_RENDER_PARAM_INVALID,
+                data: ptr::null_mut(),
+            },
+        ];
+
+        let mut ctx: *mut mpv_render_context = ptr::null_mut();
+        let err = unsafe { mpv_render_context_create(&mut ctx, client.raw(), params.as_mut_ptr()) };
+        check_err(err)?;
+
+        let boxed: Box<Box<dyn Fn() + Send + Sync>> = Box::new(Box::new(on_update));
+        let raw_cb = Box::into_raw(boxed);
+        unsafe {
+            mpv_render_context_set_update_callback(
+                ctx,
+                Some(render_update_trampoline),
+                raw_cb.cast(),
+            );
+        }
+
+        Ok(Self {
+            ctx,
+            _client: client,
+            _callback_box: Some(raw_cb),
+        })
+    }
+
+    /// Renders the latest video frame into `pixels` (must have length `>= stride * height`).
+    /// `pixel_format` is a 4-byte-per-pixel mpv SW format such as `"bgr0"` or `"rgb0"`.
+    pub fn render(
+        &self,
+        width: i32,
+        height: i32,
+        stride: usize,
+        pixel_format: &CStr,
+        pixels: &mut [u8],
+    ) -> bool {
+        if self.ctx.is_null() || width <= 0 || height <= 0 {
+            return false;
+        }
+        let needed = stride.saturating_mul(height as usize);
+        if pixels.len() < needed {
+            return false;
+        }
+
+        let mut size: [c_int; 2] = [width, height];
+        let mut stride_val: usize = stride;
+        let mut block: c_int = 0;
+        let mut params = [
+            mpv_render_param {
+                type_: MPV_RENDER_PARAM_SW_SIZE,
+                data: (&mut size as *mut [c_int; 2]).cast(),
+            },
+            mpv_render_param {
+                type_: MPV_RENDER_PARAM_SW_FORMAT,
+                data: pixel_format.as_ptr() as *mut c_void,
+            },
+            mpv_render_param {
+                type_: MPV_RENDER_PARAM_SW_STRIDE,
+                data: (&mut stride_val as *mut usize).cast(),
+            },
+            mpv_render_param {
+                type_: MPV_RENDER_PARAM_SW_POINTER,
+                data: pixels.as_mut_ptr().cast(),
+            },
+            mpv_render_param {
+                type_: MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                data: (&mut block as *mut c_int).cast(),
+            },
+            mpv_render_param {
+                type_: MPV_RENDER_PARAM_INVALID,
+                data: ptr::null_mut(),
+            },
+        ];
+
+        let err = unsafe { mpv_render_context_render(self.ctx, params.as_mut_ptr()) };
+        err >= 0
+    }
+}
+
+impl Drop for MpvSwRenderContext {
     fn drop(&mut self) {
         if !self.ctx.is_null() {
             unsafe {
@@ -596,19 +737,22 @@ impl Drop for MpvRenderContext {
 
 // --- Helpers ------------------------------------------------------------------------------
 
+pub fn error_string(code: c_int) -> String {
+    unsafe {
+        let p = mpv_error_string(code);
+        if p.is_null() {
+            format!("mpv error {code}")
+        } else {
+            CStr::from_ptr(p).to_string_lossy().into_owned()
+        }
+    }
+}
+
 fn check_err(code: c_int) -> Result<(), String> {
     if code >= 0 {
         Ok(())
     } else {
-        let msg = unsafe {
-            let p = mpv_error_string(code);
-            if p.is_null() {
-                format!("mpv error {code}")
-            } else {
-                CStr::from_ptr(p).to_string_lossy().into_owned()
-            }
-        };
-        Err(msg)
+        Err(error_string(code))
     }
 }
 
@@ -702,6 +846,7 @@ unsafe fn mpv_node_to_json(node: &mpv_node) -> JsonValue {
 
 /// Resolves the native Wayland (`wl_display*`) or X11 (`Display*`) handle from GTK 4's default
 /// `gdk::Display` via dynamic symbol lookup, enabling hardware-accelerated zero-copy EGL sharing.
+#[cfg(target_os = "linux")]
 pub fn resolve_gdk_display_handle(display: &gtk4::gdk::Display) -> DisplayHandle {
     use gtk4::glib::object::ObjectType;
     use gtk4::prelude::ObjectExt;

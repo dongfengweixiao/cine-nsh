@@ -1,5 +1,8 @@
 //! Reactive NSH application state (`CineState`) and mpv command/event bridge.
 
+mod events;
+mod models;
+
 use std::time::Duration;
 
 use nsh_core::{
@@ -11,161 +14,21 @@ use nsh_core::{
 };
 use serde_json::json;
 
+pub use self::models::{
+    ActiveModal, ActivePopover, ChapterInfo, ContextMenuPos, EditionInfo, PlaylistItem, TrackInfo,
+    VideoOptions, match_aspect_override, match_crop_string,
+};
+use self::models::format_compact_speed;
 use crate::{
     config::{
-        ASPECT_LABELS, ASPECT_RATIOS, AUDIO_EXTS, CinePaths, CineSettings, HistoryDayGroup,
-        LoopMode, PLAYLIST_EXTS, SUB_EXTS, VIDEO_EXTS, clear_watch_history, display_title_for_path,
-        is_audio_file, is_subtitle_file, load_watch_history, remove_watch_history_entry,
-        resolve_lang_name, strip_file_uri,
+        APP_NAME, ASPECT_LABELS, ASPECT_RATIOS, AUDIO_EXTS, CinePaths, CineSettings,
+        HistoryDayGroup, LoopMode, PLAYLIST_EXTS, SUB_EXTS, VIDEO_EXTS, clear_watch_history,
+        is_subtitle_file, load_watch_history, remove_watch_history_entry, strip_file_uri,
     },
     i18n,
 };
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct TrackInfo {
-    pub id: i64,
-    pub track_type: String,
-    pub title: Option<String>,
-    pub lang: Option<String>,
-    pub codec: Option<String>,
-    pub selected: bool,
-    pub external: bool,
-    pub default_track: bool,
-    pub albumart: bool,
-}
-
-impl TrackInfo {
-    pub fn display_label(&self, lang: &str) -> String {
-        let mut parts = Vec::new();
-        if let Some(t) = self.title.as_deref().filter(|s| !s.trim().is_empty()) {
-            parts.push(t.to_owned());
-        }
-        if let Some(code) = self.lang.as_deref().filter(|s| !s.trim().is_empty()) {
-            let resolved = resolve_lang_name(Some(code))
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| code.to_uppercase());
-            if !parts
-                .iter()
-                .any(|p| p.eq_ignore_ascii_case(&resolved))
-            {
-                parts.push(resolved);
-            }
-        }
-        if parts.is_empty() {
-            parts.push(format!("{} {}", i18n::translate(lang, "Track"), self.id));
-        }
-        if let Some(codec) = self.codec.as_deref().filter(|s| !s.trim().is_empty()) {
-            parts.push(format!("[{}]", codec.to_uppercase()));
-        }
-        parts.join(" · ")
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ChapterInfo {
-    pub index: i64,
-    pub title: String,
-    pub time: f64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlaylistItem {
-    pub index: usize,
-    pub filename: String,
-    pub title: String,
-    pub playing: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActivePopover {
-    None,
-    OpenMenu,
-    MainMenu,
-    Volume,
-    Subtitles,
-    AudioTracks,
-    VideoTracks,
-    Chapters,
-    Options,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActiveModal {
-    None,
-    OpenUrl { append: bool },
-    Playlist,
-    History,
-    Preferences,
-    Shortcuts,
-    About,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ContextMenuPos {
-    pub x: f32,
-    pub y: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct VideoOptions {
-    pub aspect_idx: usize,
-    pub crop_idx: usize,
-    pub custom_crop: bool,
-    pub rotate: i64,
-    pub flip_h: bool,
-    pub flip_v: bool,
-    pub zoom: f64,
-    pub contrast: i64,
-    pub brightness: i64,
-    pub gamma: i64,
-    pub saturation: i64,
-    pub hue: i64,
-    pub sub_delay: f64,
-    pub audio_delay: f64,
-}
-
-impl Default for VideoOptions {
-    fn default() -> Self {
-        Self {
-            aspect_idx: 0,
-            crop_idx: 0,
-            custom_crop: false,
-            rotate: 0,
-            flip_h: false,
-            flip_v: false,
-            zoom: 0.0,
-            contrast: 0,
-            brightness: 0,
-            gamma: 0,
-            saturation: 0,
-            hue: 0,
-            sub_delay: 0.0,
-            audio_delay: 0.0,
-        }
-    }
-}
-
-impl VideoOptions {
-    pub fn has_any_modified(&self, speed: f64) -> bool {
-        self.aspect_idx != 0
-            || self.crop_idx != 0
-            || self.custom_crop
-            || self.rotate != 0
-            || self.flip_h
-            || self.flip_v
-            || self.zoom.abs() > 0.001
-            || self.contrast != 0
-            || self.brightness != 0
-            || self.gamma != 0
-            || self.saturation != 0
-            || self.hue != 0
-            || self.sub_delay.abs() > 0.001
-            || self.audio_delay.abs() > 0.001
-            || (speed - 1.0).abs() > 0.001
-    }
-}
-
-/// Central `Copy` reactive state handle shared across all Cine NSH views and dialogs.
+/// Central `Copy` reactive state handle shared across all Cine H views and dialogs.
 #[derive(Clone, Copy)]
 pub struct CineState {
     pub mpv_ref: ElementRef,
@@ -194,8 +57,12 @@ pub struct CineState {
     pub path: Signal<String>,
     pub video_w: Signal<i64>,
     pub video_h: Signal<i64>,
+    pub video_dwidth: Signal<i64>,
+    pub video_dheight: Signal<i64>,
+    pub video_rotate: Signal<i64>,
+    pub is_local_media: Signal<bool>,
 
-    // Tracks & chapters
+    // Tracks, chapters & editions
     pub tracks: Signal<Vec<TrackInfo>>,
     pub selected_vid: Signal<String>,
     pub selected_aid: Signal<String>,
@@ -204,6 +71,8 @@ pub struct CineState {
     pub sub_visible: Signal<bool>,
     pub chapters: Signal<Vec<ChapterInfo>>,
     pub current_chapter: Signal<i64>,
+    pub editions: Signal<Vec<EditionInfo>>,
+    pub current_edition: Signal<i64>,
 
     // Playlist & loop
     pub playlist: Signal<Vec<PlaylistItem>>,
@@ -211,17 +80,25 @@ pub struct CineState {
     pub playlist_count: Signal<i64>,
     pub shuffle: Signal<bool>,
     pub loop_mode: Signal<LoopMode>,
+    pub loop_file_on: Signal<bool>,
+    pub loop_playlist_on: Signal<bool>,
     pub ab_loop_a: Signal<bool>,
     pub ab_loop_b: Signal<bool>,
+    pub ab_loop_a_time: Signal<Option<f64>>,
+    pub ab_loop_b_time: Signal<Option<f64>>,
 
     // Video options
     pub options: Signal<VideoOptions>,
     pub options_dropdown: Signal<Option<&'static str>>,
 
-    // UI chrome
+    // UI chrome & interaction
     pub osd_visible: Signal<bool>,
+    pub osd_hovered: Signal<bool>,
     pub osd_hide_seq: Signal<u64>,
+    pub native_menu_mounted: Signal<bool>,
+    pub last_mouse_pos: Signal<Option<(f32, f32)>>,
     pub fullscreen: Signal<bool>,
+    pub window_inactive: Signal<bool>,
     pub active_popover: Signal<ActivePopover>,
     pub active_modal: Signal<ActiveModal>,
     pub context_menu: Signal<Option<ContextMenuPos>>,
@@ -230,11 +107,28 @@ pub struct CineState {
     pub toast_seq: Signal<u64>,
     pub center_badge: Signal<Option<String>>,
     pub center_badge_seq: Signal<u64>,
+    pub click_delay_seq: Signal<u64>,
+    pub speed_hold_active: Signal<bool>,
+    pub speed_hold_prev: Signal<f64>,
+    pub speed_hold_seq: Signal<u64>,
+
+    // Seek bar hover tooltip & thumbnail preview
+    pub seek_hover_ratio: Signal<Option<f64>>,
+    pub seek_hover_time: Signal<f64>,
+    pub seek_bar_width: Signal<f32>,
+    pub seek_drag_was_playing: Signal<bool>,
 
     // Settings & History
     pub settings: Signal<CineSettings>,
+    pub pref_dropdown: Signal<Option<&'static str>>,
     pub history_groups: Signal<Vec<HistoryDayGroup>>,
     pub history_show_all: Signal<bool>,
+    pub history_clear_confirm: Signal<bool>,
+    pub history_row_menu: Signal<Option<(String, i64)>>,
+
+    // Shortcuts dialog search & filter
+    pub shortcuts_search: Signal<String>,
+    pub shortcuts_section: Signal<Option<&'static str>>,
 
     // Playlist Sheet UI
     pub playlist_search: Signal<String>,
@@ -282,11 +176,15 @@ impl CineState {
             is_audio_only: signal(false),
             seeking_drag: signal(false),
 
-            title: signal("Cine".to_owned()),
+            title: signal(APP_NAME.to_owned()),
             filename: signal(String::new()),
             path: signal(String::new()),
             video_w: signal(0),
             video_h: signal(0),
+            video_dwidth: signal(0),
+            video_dheight: signal(0),
+            video_rotate: signal(0),
+            is_local_media: signal(true),
 
             tracks: signal(Vec::new()),
             selected_vid: signal("auto".to_owned()),
@@ -296,21 +194,31 @@ impl CineState {
             sub_visible: signal(true),
             chapters: signal(Vec::new()),
             current_chapter: signal(-1),
+            editions: signal(Vec::new()),
+            current_edition: signal(-1),
 
             playlist: signal(Vec::new()),
             playlist_pos: signal(-1),
             playlist_count: signal(0),
             shuffle: signal(false),
             loop_mode: signal(initial_loop),
+            loop_file_on: signal(initial_loop == LoopMode::File),
+            loop_playlist_on: signal(initial_loop == LoopMode::Playlist),
             ab_loop_a: signal(false),
             ab_loop_b: signal(false),
+            ab_loop_a_time: signal(None),
+            ab_loop_b_time: signal(None),
 
             options: signal(VideoOptions::default()),
             options_dropdown: signal(None),
 
             osd_visible: signal(true),
+            osd_hovered: signal(false),
             osd_hide_seq: signal(0),
+            native_menu_mounted: signal(false),
+            last_mouse_pos: signal(None),
             fullscreen: signal(false),
+            window_inactive: signal(false),
             active_popover: signal(ActivePopover::None),
             active_modal: signal(ActiveModal::None),
             context_menu: signal(None),
@@ -319,10 +227,25 @@ impl CineState {
             toast_seq: signal(0),
             center_badge: signal(None),
             center_badge_seq: signal(0),
+            click_delay_seq: signal(0),
+            speed_hold_active: signal(false),
+            speed_hold_prev: signal(1.0),
+            speed_hold_seq: signal(0),
+
+            seek_hover_ratio: signal(None),
+            seek_hover_time: signal(0.0),
+            seek_bar_width: signal(760.0),
+            seek_drag_was_playing: signal(false),
 
             settings: signal(initial_settings),
+            pref_dropdown: signal(None),
             history_groups: signal(Vec::new()),
             history_show_all: signal(false),
+            history_clear_confirm: signal(false),
+            history_row_menu: signal(None),
+
+            shortcuts_search: signal(String::new()),
+            shortcuts_section: signal(None),
 
             playlist_search: signal(String::new()),
             playlist_search_open: signal(false),
@@ -362,42 +285,202 @@ impl CineState {
     }
 
     pub fn flash_center_badge(&self, icon: impl Into<String>) {
+        if self.idle.get_untracked() {
+            return;
+        }
         let next = self.center_badge_seq.get_untracked().wrapping_add(1);
         self.center_badge_seq.set(next);
         self.center_badge.set(Some(icon.into()));
         let state = *self;
-        let _ = set_timeout(Duration::from_millis(650), move || {
+        let _ = set_timeout(Duration::from_millis(385), move || {
             if state.center_badge_seq.get_untracked() == next {
                 state.center_badge.set(None);
             }
         });
     }
 
+    /// Deduplicates Wayland/GTK4 synthetic motion events at unchanged coordinates
+    /// and clears stale OSD hover state when the cursor is inside the central video area.
+    pub fn on_pointer_moved(&self, x: f32, y: f32, win_h: f32) {
+        if self.idle.get_untracked() || self.speed_hold_active.get_untracked() {
+            return;
+        }
+        if let Some((lx, ly)) = self.last_mouse_pos.get_untracked()
+            && (x - lx).abs() < 1.0
+            && (y - ly).abs() < 1.0
+        {
+            return;
+        }
+        self.last_mouse_pos.set(Some((x, y)));
+        if y > 52.0 && y < (win_h - 156.0).max(52.0) {
+            self.osd_hovered.set(false);
+        }
+        self.bump_osd();
+    }
+
     pub fn bump_osd(&self) {
         self.osd_visible.set(true);
+        self.send_mpv("set_cursor_hidden", json!({ "hidden": false }));
         let next = self.osd_hide_seq.get_untracked().wrapping_add(1);
         self.osd_hide_seq.set(next);
         let state = *self;
-        let _ = set_timeout(Duration::from_millis(2600), move || {
+        let _ = set_timeout(Duration::from_millis(2000), move || {
             if state.osd_hide_seq.get_untracked() != next {
                 return;
             }
             if !state.idle.get_untracked()
-                && !state.paused.get_untracked()
+                && !state.osd_hovered.get_untracked()
                 && state.active_popover.get_untracked() == ActivePopover::None
                 && state.active_modal.get_untracked() == ActiveModal::None
                 && state.context_menu.get_untracked().is_none()
                 && !state.seeking_drag.get_untracked()
             {
+                state.osd_hovered.set(false);
                 state.osd_visible.set(false);
+                state.seek_hover_ratio.set(None);
+                if state.fullscreen.get_untracked() {
+                    state.send_mpv("set_cursor_hidden", json!({ "hidden": true }));
+                }
             }
         });
     }
 
+    pub fn video_track_count(&self) -> usize {
+        self.tracks
+            .get()
+            .iter()
+            .filter(|t| t.track_type == "video" && !t.albumart)
+            .count()
+    }
+
+    pub fn has_chapters_or_editions(&self) -> bool {
+        !self.chapters.get().is_empty() || self.editions.get().len() > 1
+    }
+
+    pub fn spawn_new_window(&self) {
+        self.close_popups();
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).spawn();
+        }
+    }
+
+    pub fn quit_window(&self) {
+        self.send_mpv("quit_window", json!({ "save_watch_later": false }));
+    }
+
+    /// Cancels any pending single-click pause timer (e.g. on double-click fullscreen).
+    pub fn cancel_delayed_click_pause(&self) {
+        let next = self.click_delay_seq.get_untracked().wrapping_add(1);
+        self.click_delay_seq.set(next);
+    }
+
+    /// Schedules single-click play/pause delayed by 300ms (`input-doubleclick-time`)
+    /// so double-clicking to toggle fullscreen does not toggle pause twice.
+    pub fn schedule_delayed_click_pause(&self) {
+        let next = self.click_delay_seq.get_untracked().wrapping_add(1);
+        self.click_delay_seq.set(next);
+        let state = *self;
+        let _ = set_timeout(Duration::from_millis(300), move || {
+            if state.click_delay_seq.get_untracked() == next
+                && !state.speed_hold_active.get_untracked()
+            {
+                state.toggle_pause();
+            }
+        });
+    }
+
+    /// Starts press-and-hold 2x speed boost.
+    pub fn begin_speed_hold(&self) {
+        if self.idle.get_untracked() || self.speed_hold_active.get_untracked() {
+            return;
+        }
+        let seq = self.speed_hold_seq.get_untracked().wrapping_add(1);
+        self.speed_hold_seq.set(seq);
+        let state = *self;
+        let _ = set_timeout(Duration::from_millis(500), move || {
+            if state.speed_hold_seq.get_untracked() != seq
+                || state.idle.get_untracked()
+                || state.active_modal.get_untracked() != ActiveModal::None
+                || state.active_popover.get_untracked() != ActivePopover::None
+            {
+                return;
+            }
+            let prev = state.speed.get_untracked();
+            let boosted = (prev * 2.0).min(10.0);
+            state.speed_hold_prev.set(prev);
+            state.speed_hold_active.set(true);
+            state.cancel_delayed_click_pause();
+            state.send_mpv("set_pause", json!({ "paused": false }));
+            state.set_speed(boosted);
+            state.send_mpv(
+                "show_text",
+                json!({ "text": format!("{}x ⏩︎", format_compact_speed(boosted)), "duration_ms": 100_000_000 }),
+            );
+        });
+    }
+
+    /// Ends press-and-hold 2x speed boost and restores previous playback speed.
+    pub fn end_speed_hold(&self) -> bool {
+        let next = self.speed_hold_seq.get_untracked().wrapping_add(1);
+        self.speed_hold_seq.set(next);
+        if !self.speed_hold_active.get_untracked() {
+            return false;
+        }
+        self.speed_hold_active.set(false);
+        let prev = self.speed_hold_prev.get_untracked();
+        self.set_speed(prev);
+        self.send_mpv(
+            "show_text",
+            json!({ "text": format!("{}x", format_compact_speed(prev)) }),
+        );
+        true
+    }
+
+    pub fn chapter_title_at(&self, time_secs: f64) -> Option<(String, f64)> {
+        let chapters = self.chapters.get_untracked();
+        let mut found: Option<(String, f64)> = None;
+        for ch in chapters {
+            if ch.time <= time_secs {
+                found = Some((ch.title, ch.time));
+            } else {
+                break;
+            }
+        }
+        found
+    }
+
+    pub fn thumb_dimensions(&self) -> (f32, f32) {
+        let vw = self.video_w.get().max(0) as f32;
+        let vh = self.video_h.get().max(0) as f32;
+        let (w, h) = if vw > 0.0 && vh > 0.0 {
+            (vw, vh)
+        } else {
+            (1280.0, 720.0)
+        };
+        if w >= h {
+            let tw = 200.0_f32;
+            let th = ((h / w) * tw).round();
+            if (th - tw).abs() < 1.0 {
+                (168.0, 168.0)
+            } else {
+                (tw, th.max(60.0))
+            }
+        } else {
+            let th = 168.0_f32;
+            let tw = ((w / h) * th).round().max(60.0);
+            (tw, th)
+        }
+    }
+
     pub fn close_popups(&self) {
+        let had_any = self.active_popover.get_untracked() != ActivePopover::None
+            || self.context_menu.get_untracked().is_some();
         self.active_popover.set(ActivePopover::None);
         self.options_dropdown.set(None);
         self.context_menu.set(None);
+        if had_any && !self.idle.get_untracked() {
+            self.bump_osd();
+        }
     }
 
     pub fn toggle_popover(&self, pop: ActivePopover) {
@@ -406,6 +489,9 @@ impl CineState {
         if cur == pop {
             self.active_popover.set(ActivePopover::None);
             self.options_dropdown.set(None);
+            if !self.idle.get_untracked() {
+                self.bump_osd();
+            }
         } else {
             if pop == ActivePopover::Options {
                 self.options_dropdown.set(None);
@@ -418,8 +504,15 @@ impl CineState {
 
     pub fn open_modal(&self, modal: ActiveModal) {
         self.close_popups();
+        self.pref_dropdown.set(None);
+        self.history_clear_confirm.set(false);
+        self.history_row_menu.set(None);
         if modal == ActiveModal::History {
             self.reload_history();
+        }
+        if modal == ActiveModal::Shortcuts {
+            self.shortcuts_search.set(String::new());
+            self.shortcuts_section.set(None);
         }
         if modal == ActiveModal::Playlist {
             self.playlist_search.set(String::new());
@@ -452,11 +545,16 @@ impl CineState {
     }
 
     pub fn close_modal(&self) {
+        let had_modal = self.active_modal.get_untracked() != ActiveModal::None;
         self.playlist_add_menu_open.set(false);
         self.playlist_row_menu.set(None);
         self.playlist_drag_from.set(None);
         self.playlist_drag_over.set(None);
         self.active_modal.set(ActiveModal::None);
+        if had_modal && !self.idle.get_untracked() {
+            self.osd_hovered.set(false);
+            self.bump_osd();
+        }
     }
 
     // --- Playback Actions -----------------------------------------------------------------
@@ -490,14 +588,21 @@ impl CineState {
     pub fn set_volume(&self, vol: f64) {
         let clamped = vol.clamp(0.0, 150.0);
         self.volume.set(clamped);
-        self.send_mpv("set_volume", json!({ "volume": clamped }));
+        let show_osd = self.active_popover.get_untracked() == ActivePopover::Volume;
+        self.send_mpv(
+            "set_volume",
+            json!({ "volume": clamped, "show_osd": show_osd }),
+        );
         self.update_settings(|s| s.volume = clamped.round() as i32);
     }
 
     pub fn add_volume(&self, delta: f64) {
         let next = (self.volume.get_untracked() + delta).clamp(0.0, 150.0);
         self.set_volume(next);
-        self.show_toast(format!("{}: {}%", self.t_now("Volume"), next.round() as i32));
+        self.send_mpv(
+            "show_text",
+            json!({ "text": format!("{}: {}%", self.t_now("Volume"), next.round() as i32) }),
+        );
     }
 
     pub fn toggle_mute(&self) {
@@ -590,12 +695,15 @@ impl CineState {
     }
 
     pub fn toggle_ab_loop(&self) {
-        self.send_mpv("ab_loop", json!({}));
+        let both_on = self.ab_loop_a.get_untracked() && self.ab_loop_b.get_untracked();
+        self.send_mpv("ab_loop", json!({ "clear": both_on }));
     }
 
     pub fn toggle_fullscreen(&self) {
         let next = !self.fullscreen.get_untracked();
         self.fullscreen.set(next);
+        self.osd_hovered.set(false);
+        self.last_mouse_pos.set(None);
         self.win_ref.with(|w| {
             w.set_mode(if next {
                 WindowMode::FullScreen
@@ -603,13 +711,20 @@ impl CineState {
                 WindowMode::Normal
             });
         });
-        self.bump_osd();
+        if !self.idle.get_untracked() {
+            self.bump_osd();
+        }
     }
 
     pub fn exit_fullscreen(&self) {
         if self.fullscreen.get_untracked() {
             self.fullscreen.set(false);
+            self.osd_hovered.set(false);
+            self.last_mouse_pos.set(None);
             self.win_ref.with(|w| w.set_mode(WindowMode::Normal));
+            if !self.idle.get_untracked() {
+                self.bump_osd();
+            }
         }
     }
 
@@ -917,430 +1032,13 @@ impl CineState {
 
     pub fn save_session(&self, clear: bool) {
         self.close_popups();
-        self.send_mpv("save_session", json!({ "clear": clear }));
+        self.update_settings(|s| s.save_session = !clear);
+        self.send_mpv("save_session", json!({ "clear": clear, "close": false }));
     }
 
-    // --- Event Ingestion from MpvVideoComponent (or Headless Tests) -----------------------
-
-    pub fn handle_mpv_event(&self, event: &NativeEvent) {
-        match event.name.as_ref() {
-            "loading" => {
-                let loading = event
-                    .data
-                    .get("loading")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                self.loading.set(loading);
-            }
-            "toast" => {
-                if let Some(msg) = event.data.get("message").and_then(|v| v.as_str()) {
-                    self.show_toast(msg);
-                }
-            }
-            "error" => {
-                self.loading.set(false);
-                if let Some(msg) = event.data.get("message").and_then(|v| v.as_str()) {
-                    self.show_toast(msg);
-                }
-            }
-            "flip_state" => {
-                let h = event.data.get("h").and_then(|v| v.as_bool()).unwrap_or(false);
-                let v = event.data.get("v").and_then(|v| v.as_bool()).unwrap_or(false);
-                self.options.update(|o| {
-                    o.flip_h = h;
-                    o.flip_v = v;
-                });
-            }
-            "prop" => {
-                let Some(name) = event.data.get("name").and_then(|v| v.as_str()) else {
-                    return;
-                };
-                let value = event.data.get("value").unwrap_or(&JsonValue::Null);
-                self.apply_mpv_property(name, value);
-            }
-            _ => {}
-        }
-    }
-
-    pub fn apply_mpv_property(&self, name: &str, value: &JsonValue) {
-        match name {
-            "idle-active" => {
-                if let Some(idle) = value.as_bool() {
-                    self.idle.set(idle);
-                    if idle {
-                        self.osd_visible.set(true);
-                        self.loading.set(false);
-                        self.buffering.set(false);
-                        self.title.set("Cine".to_owned());
-                        self.time_pos.set(0.0);
-                        self.duration.set(0.0);
-                        self.tracks.set(Vec::new());
-                        self.chapters.set(Vec::new());
-                    }
-                }
-            }
-            "pause" => {
-                if let Some(p) = value.as_bool() {
-                    self.paused.set(p);
-                    if p {
-                        self.osd_visible.set(true);
-                    }
-                }
-            }
-            "eof-reached" => {
-                if let Some(e) = value.as_bool() {
-                    self.eof.set(e);
-                }
-            }
-            "paused-for-cache" => {
-                if let Some(b) = value.as_bool() {
-                    self.buffering.set(b);
-                }
-            }
-            "time-pos" => {
-                if !self.seeking_drag.get_untracked()
-                    && let Some(t) = value.as_f64()
-                {
-                    self.time_pos.set(t.max(0.0));
-                }
-            }
-            "duration" => {
-                if let Some(d) = value.as_f64() {
-                    self.duration.set(d.max(0.0));
-                }
-            }
-            "volume" => {
-                if let Some(v) = value.as_f64() {
-                    self.volume.set(v.clamp(0.0, 150.0));
-                }
-            }
-            "mute" => {
-                if let Some(m) = value.as_bool() {
-                    self.muted.set(m);
-                }
-            }
-            "speed" => {
-                if let Some(s) = value.as_f64() {
-                    self.speed.set(s);
-                }
-            }
-            "media-title" => {
-                if let Some(t) = value.as_str()
-                    && !t.is_empty()
-                {
-                    self.title.set(t.to_owned());
-                }
-            }
-            "filename" => {
-                if let Some(f) = value.as_str() {
-                    self.filename.set(f.to_owned());
-                    if self.title.get_untracked() == "Cine" && !f.is_empty() {
-                        self.title.set(display_title_for_path(f, None));
-                    }
-                }
-            }
-            "path" => {
-                if let Some(p) = value.as_str() {
-                    self.path.set(p.to_owned());
-                    if is_audio_file(p) {
-                        self.is_audio_only.set(true);
-                    }
-                }
-            }
-            "video-params/w" => {
-                if let Some(w) = value.as_i64() {
-                    self.video_w.set(w);
-                }
-            }
-            "video-params/h" => {
-                if let Some(h) = value.as_i64() {
-                    self.video_h.set(h);
-                }
-            }
-            "playlist-pos" => {
-                if let Some(pos) = value.as_i64() {
-                    self.playlist_pos.set(pos);
-                    self.playlist.update(|items| {
-                        for item in items.iter_mut() {
-                            item.playing = (item.index as i64) == pos;
-                        }
-                    });
-                }
-            }
-            "playlist-count" => {
-                if let Some(cnt) = value.as_i64() {
-                    self.playlist_count.set(cnt);
-                }
-            }
-            "playlist" => {
-                if let Some(arr) = value.as_array() {
-                    let items: Vec<PlaylistItem> = arr
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, item)| {
-                            let filename = item.get("filename")?.as_str()?.to_owned();
-                            let raw_title = item.get("title").and_then(|v| v.as_str());
-                            let title = display_title_for_path(&filename, raw_title);
-                            let playing = item
-                                .get("current")
-                                .or_else(|| item.get("playing"))
-                                .and_then(|v| v.as_bool())
-                                .unwrap_or(false);
-                            Some(PlaylistItem {
-                                index: i,
-                                filename,
-                                title,
-                                playing,
-                            })
-                        })
-                        .collect();
-                    self.playlist_count.set(items.len() as i64);
-                    self.playlist.set(items);
-                }
-            }
-            "track-list" => {
-                if let Some(arr) = value.as_array() {
-                    let parsed: Vec<TrackInfo> = arr
-                        .iter()
-                        .filter_map(|item| {
-                            let id = item.get("id")?.as_i64()?;
-                            let track_type = item.get("type")?.as_str()?.to_owned();
-                            Some(TrackInfo {
-                                id,
-                                track_type,
-                                title: item
-                                    .get("title")
-                                    .and_then(|v| v.as_str())
-                                    .map(ToOwned::to_owned),
-                                lang: item
-                                    .get("lang")
-                                    .and_then(|v| v.as_str())
-                                    .map(ToOwned::to_owned),
-                                codec: item
-                                    .get("codec")
-                                    .and_then(|v| v.as_str())
-                                    .map(ToOwned::to_owned),
-                                selected: item
-                                    .get("selected")
-                                    .and_then(|v| v.as_bool())
-                                    .unwrap_or(false),
-                                external: item
-                                    .get("external")
-                                    .and_then(|v| v.as_bool())
-                                    .unwrap_or(false),
-                                default_track: item
-                                    .get("default")
-                                    .and_then(|v| v.as_bool())
-                                    .unwrap_or(false),
-                                albumart: item
-                                    .get("albumart")
-                                    .and_then(|v| v.as_bool())
-                                    .unwrap_or(false),
-                            })
-                        })
-                        .collect();
-                    let has_non_albumart_video = parsed
-                        .iter()
-                        .any(|t| t.track_type == "video" && !t.albumart);
-                    let has_audio = parsed.iter().any(|t| t.track_type == "audio");
-                    self.is_audio_only
-                        .set(has_audio && !has_non_albumart_video);
-                    self.tracks.set(parsed);
-                }
-            }
-            "chapter-list" => {
-                if let Some(arr) = value.as_array() {
-                    let chapter_word = self.t_now("Chapter");
-                    let parsed: Vec<ChapterInfo> = arr
-                        .iter()
-                        .enumerate()
-                        .map(|(i, item)| ChapterInfo {
-                            index: i as i64,
-                            title: item
-                                .get("title")
-                                .and_then(|v| v.as_str())
-                                .filter(|s| !s.is_empty())
-                                .map(ToOwned::to_owned)
-                                .unwrap_or_else(|| format!("{chapter_word} {}", i + 1)),
-                            time: item.get("time").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                        })
-                        .collect();
-                    self.chapters.set(parsed);
-                }
-            }
-            "chapter" => {
-                if let Some(ch) = value.as_i64() {
-                    self.current_chapter.set(ch);
-                }
-            }
-            "vid" => {
-                self.selected_vid.set(json_id_str(value));
-            }
-            "aid" => {
-                self.selected_aid.set(json_id_str(value));
-            }
-            "sid" => {
-                self.selected_sid.set(json_id_str(value));
-            }
-            "secondary-sid" => {
-                self.selected_secondary_sid.set(json_id_str(value));
-            }
-            "sub-visibility" => {
-                if let Some(v) = value.as_bool() {
-                    self.sub_visible.set(v);
-                }
-            }
-            "ab-loop-a" => {
-                let set = value.as_str().is_some_and(|s| s != "no" && !s.is_empty());
-                self.ab_loop_a.set(set);
-            }
-            "ab-loop-b" => {
-                let set = value.as_str().is_some_and(|s| s != "no" && !s.is_empty());
-                self.ab_loop_b.set(set);
-            }
-            "loop-file" => {
-                if value.as_str() == Some("inf") {
-                    self.loop_mode.set(LoopMode::File);
-                }
-            }
-            "loop-playlist" => {
-                if value.as_str() == Some("inf") {
-                    self.loop_mode.set(LoopMode::Playlist);
-                }
-            }
-            "video-aspect-override" => {
-                if let Some(val) = value.as_f64() {
-                    let idx = match_aspect_override(val);
-                    self.options.update(|o| o.aspect_idx = idx);
-                }
-            }
-            "video-crop" => {
-                if let Some(crop_str) = value.as_str() {
-                    let (idx, custom) = match_crop_string(crop_str);
-                    self.options.update(|o| {
-                        o.crop_idx = idx;
-                        o.custom_crop = custom;
-                    });
-                }
-            }
-            "video-rotate" => {
-                if let Some(r) = value.as_i64() {
-                    self.options.update(|o| o.rotate = r.rem_euclid(360));
-                }
-            }
-            "video-zoom" => {
-                if let Some(z) = value.as_f64() {
-                    self.options.update(|o| o.zoom = z);
-                }
-            }
-            "contrast" => {
-                if let Some(v) = value.as_i64() {
-                    self.options.update(|o| o.contrast = v);
-                }
-            }
-            "brightness" => {
-                if let Some(v) = value.as_i64() {
-                    self.options.update(|o| o.brightness = v);
-                }
-            }
-            "gamma" => {
-                if let Some(v) = value.as_i64() {
-                    self.options.update(|o| o.gamma = v);
-                }
-            }
-            "saturation" => {
-                if let Some(v) = value.as_i64() {
-                    self.options.update(|o| o.saturation = v);
-                }
-            }
-            "hue" => {
-                if let Some(v) = value.as_i64() {
-                    self.options.update(|o| o.hue = v);
-                }
-            }
-            "sub-delay" => {
-                if let Some(v) = value.as_f64() {
-                    self.options.update(|o| o.sub_delay = v);
-                }
-            }
-            "audio-delay" => {
-                if let Some(v) = value.as_f64() {
-                    self.options.update(|o| o.audio_delay = v);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn json_id_str(v: &JsonValue) -> String {
-    match v {
-        JsonValue::String(s) => s.clone(),
-        JsonValue::Number(n) => n.to_string(),
-        JsonValue::Bool(false) | JsonValue::Null => "no".to_owned(),
-        JsonValue::Bool(true) => "auto".to_owned(),
-        _ => "no".to_owned(),
-    }
-}
-
-/// Maps mpv's `video-aspect-override` numeric value back into `ASPECT_RATIOS` index
-/// (matching original `options.py:_on_active_changed`).
-pub fn match_aspect_override(val: f64) -> usize {
-    if !val.is_finite() || val <= 0.0 {
-        return 0;
-    }
-    for (i, r) in ASPECT_RATIOS.iter().enumerate().skip(1) {
-        if let Some(ratio) = r
-            && (val - *ratio).abs() < 0.001
-        {
-            return i;
-        }
-    }
-    0
-}
-
-/// Maps mpv's `video-crop` string (e.g. `"1900x958"` or `"1900x958+0+60"`) back into
-/// `(preset_idx, is_custom_nonempty_crop)` (matching `options.py:_on_active_changed`).
-pub fn match_crop_string(crop_str: &str) -> (usize, bool) {
-    let trimmed = crop_str.trim();
-    if trimmed.is_empty() {
-        return (0, false);
-    }
-    let Some((w_part, rest)) = trimmed.split_once('x') else {
-        return (0, true);
-    };
-    let h_part = rest.split(['+', '-']).next().unwrap_or(rest);
-    let (Ok(w), Ok(h)) = (w_part.parse::<f64>(), h_part.parse::<f64>()) else {
-        return (0, true);
-    };
-    if w <= 0.0 || h <= 0.0 {
-        return (0, true);
-    }
-    let current_ratio = w / h;
-    for (i, r) in ASPECT_RATIOS.iter().enumerate().skip(1) {
-        if let Some(ratio) = r
-            && (current_ratio - *ratio).abs() < 0.01
-        {
-            return (i, false);
-        }
-    }
-    (0, true)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn aspect_and_crop_matching_aligns_with_cine_options() {
-        assert_eq!(match_aspect_override(-1.0), 0);
-        assert_eq!(match_aspect_override(16.0 / 9.0), 1);
-        assert_eq!(match_aspect_override(4.0 / 3.0), 2);
-        assert_eq!(match_aspect_override(2.35), 7);
-
-        assert_eq!(match_crop_string(""), (0, false));
-        assert_eq!(match_crop_string("1920x1080"), (1, false));
-        assert_eq!(match_crop_string("1920x817+0+131"), (7, false));
-        assert_eq!(match_crop_string("1200x700"), (0, true));
+    pub fn save_session_and_close(&self) {
+        self.close_popups();
+        self.update_settings(|s| s.save_session = true);
+        self.send_mpv("save_session", json!({ "clear": false, "close": true }));
     }
 }

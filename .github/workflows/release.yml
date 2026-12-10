@@ -1,0 +1,234 @@
+# Packages Cine H (io.dongfengweixiao.cine) for Linux, macOS, and Windows.
+# A tag `vX.Y.Z` publishes all packages and sha256sums as a GitHub release;
+# running via workflow_dispatch builds and uploads workflow artifacts without publishing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  package:
+    name: package (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux, os: ubuntu-24.04, asset: cine-h-linux-x86_64.tar.gz, arch: x86_64, ext: tar.gz }
+          - { target: macos, os: macos-15, asset: cine-h-macos-arm64.zip, arch: arm64, ext: zip }
+          - { target: windows, os: windows-latest, asset: cine-h-windows-x86_64.zip, arch: x86_64, ext: zip }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+          fi
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Packaging Cine H version $VERSION"
+
+      - name: Install Linux system libraries (GTK 4, libmpv, OpenGL/EGL)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libmpv-dev libegl-dev libgl-dev pkg-config
+
+      - name: Install macOS system libraries and bundling tools
+        if: runner.os == 'macOS'
+        run: |
+          brew install mpv pkg-config dylibbundler librsvg
+          MPV_PREFIX="$(brew --prefix mpv)"
+          echo "MPV_LIB_DIR=${MPV_PREFIX}/lib" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=${MPV_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Install Windows libmpv SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File .github/scripts/setup-windows-mpv.ps1
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --bin cine-h
+
+      - name: Package Linux archive
+        if: matrix.target == 'linux'
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          stage="$RUNNER_TEMP/stage/cine-h"
+          mkdir -p "$stage" assets
+          cp target/release/cine-h "$stage/cine-h"
+          strip "$stage/cine-h" || true
+          chmod +x "$stage/cine-h"
+          cp assets/icons/apps/io.dongfengweixiao.cine.svg "$stage/io.dongfengweixiao.cine.svg"
+          cp README.md "$stage/README.md"
+          [ -f LICENSE ] && cp LICENSE "$stage/LICENSE" || true
+          cat > "$stage/io.dongfengweixiao.cine.desktop" << 'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Cine H
+          Comment=Clean video player built with NSH and libmpv
+          Exec=cine-h %U
+          Icon=io.dongfengweixiao.cine
+          Terminal=false
+          Categories=AudioVideo;Video;Player;
+          MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;audio/mpeg;audio/flac;audio/ogg;audio/mp4;
+          StartupWMClass=io.dongfengweixiao.cine
+          EOF
+          tar -C "$RUNNER_TEMP/stage" -czf "assets/$ASSET" cine-h
+          cp "assets/$ASSET" "assets/cine-h-${APP_VERSION}-linux-x86_64.tar.gz"
+          ls -lh assets
+
+      - name: Package macOS app bundle
+        if: matrix.target == 'macos'
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          app="$RUNNER_TEMP/stage/Cine H.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks" assets
+          cp target/release/cine-h "$app/Contents/MacOS/cine-h"
+          chmod +x "$app/Contents/MacOS/cine-h"
+          cp assets/icons/apps/io.dongfengweixiao.cine.svg "$app/Contents/Resources/io.dongfengweixiao.cine.svg"
+
+          # Generate macOS .icns icon from the SVG source.
+          iconset="$RUNNER_TEMP/AppIcon.iconset"
+          mkdir -p "$iconset"
+          for sz in 16 32 128 256 512; do
+            rsvg-convert -w "$sz" -h "$sz" assets/icons/apps/io.dongfengweixiao.cine.svg -o "$iconset/icon_${sz}x${sz}.png"
+            sz2=$((sz * 2))
+            rsvg-convert -w "$sz2" -h "$sz2" assets/icons/apps/io.dongfengweixiao.cine.svg -o "$iconset/icon_${sz}x${sz}@2x.png"
+          done
+          iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
+
+          cat > "$app/Contents/Info.plist" << EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Cine H</string>
+            <key>CFBundleDisplayName</key>
+            <string>Cine H</string>
+            <key>CFBundleIdentifier</key>
+            <string>io.dongfengweixiao.cine</string>
+            <key>CFBundleVersion</key>
+            <string>${GITHUB_RUN_NUMBER}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${APP_VERSION}</string>
+            <key>CFBundleExecutable</key>
+            <string>cine-h</string>
+            <key>CFBundleIconFile</key>
+            <string>AppIcon</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>13.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          # Bundle libmpv and its non-system Homebrew dependencies inside Contents/Frameworks.
+          dylibbundler -od -b \
+            -x "$app/Contents/MacOS/cine-h" \
+            -d "$app/Contents/Frameworks" \
+            -p "@executable_path/../Frameworks/" \
+            -s "$(brew --prefix)/lib"
+
+          # Ad-hoc sign bundled frameworks and app bundle so macOS verifies integrity.
+          codesign --force --deep --sign - "$app"
+
+          ditto -c -k --keepParent "$app" "assets/$ASSET"
+          cp "assets/$ASSET" "assets/cine-h-${APP_VERSION}-macos-arm64.zip"
+          ls -lh assets
+
+      - name: Verify the macOS package
+        if: matrix.target == 'macos'
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          app="$RUNNER_TEMP/verify/Cine H.app"
+          ditto -x -k "assets/$ASSET" "$RUNNER_TEMP/verify"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          lipo "$app/Contents/MacOS/$executable" -verify_arch arm64
+          codesign --verify --deep --strict "$app"
+
+      - name: Package Windows archive
+        if: matrix.target == 'windows'
+        shell: pwsh
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "stage\Cine H"
+          New-Item -ItemType Directory -Force -Path $stage, "assets" | Out-Null
+          Copy-Item "target\release\cine-h.exe" (Join-Path $stage "cine-h.exe") -Force
+          Copy-Item (Join-Path $env:MPV_LIB_DIR "libmpv-2.dll") (Join-Path $stage "libmpv-2.dll") -Force
+          Copy-Item "assets\icons\apps\io.dongfengweixiao.cine.svg" (Join-Path $stage "io.dongfengweixiao.cine.svg") -Force
+          Copy-Item "README.md" (Join-Path $stage "README.md") -Force
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" (Join-Path $stage "LICENSE") -Force }
+          $outZip = Join-Path "assets" $env:ASSET
+          Compress-Archive -Path $stage -DestinationPath $outZip -Force
+          Copy-Item $outZip (Join-Path "assets" "cine-h-$($env:APP_VERSION)-windows-x86_64.zip") -Force
+          Get-ChildItem "assets"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: assets/
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd assets
+          sha256sum * > sha256sums
+          cat sha256sums
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" * --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" * --verify-tag --generate-notes --title "Cine H $GITHUB_REF_NAME"
+          fi

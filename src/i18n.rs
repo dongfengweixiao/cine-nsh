@@ -44,6 +44,8 @@ const RAW_CATALOGS: &[(&str, &str)] = &[
 /// Supplementary Simplified Chinese translations for UI strings unique to `cine-nsh`
 /// (never overrides entries already defined in `assets/po/zh_CN.po`).
 const EXTRA_ZH_CN: &[(&str, &str)] = &[
+    ("About Cine H", "关于 Cine H"),
+    ("Application ID", "应用包名"),
     ("Close", "关闭"),
     ("Custom", "自定义"),
     ("Playlist is empty", "播放列表为空"),
@@ -142,6 +144,11 @@ const EXTRA_ZH_CN: &[(&str, &str)] = &[
     ("Media Files", "媒体文件"),
     ("Audio Files", "音频文件"),
     ("M3U8 Playlist", "M3U8 播放列表"),
+    ("Search shortcuts", "搜索快捷键"),
+    ("No Chapters", "暂无章节"),
+    ("Engine", "引擎"),
+    ("License", "许可证"),
+    ("Acknowledgements", "致谢"),
 ];
 
 #[derive(Debug, Default)]
@@ -223,10 +230,16 @@ pub fn supported_locales() -> Vec<&'static str> {
 
 /// Translates `msgid` for the resolved catalog code `lang` (falling back to `msgid`).
 pub fn translate(lang: &str, msgid: &str) -> String {
-    catalog(lang)
-        .get(msgid)
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| msgid.to_owned())
+    let cat = catalog(lang);
+    if let Some(found) = cat.get(msgid) {
+        return found.to_owned();
+    }
+    if msgid == "About Cine H"
+        && let Some(about_base) = cat.get("About Cine")
+    {
+        return about_base.replace("Cine", crate::config::APP_NAME);
+    }
+    msgid.to_owned()
 }
 
 /// Translates a pluralized message for `lang`, falling back to `singular` / `plural`.
