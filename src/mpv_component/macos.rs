@@ -80,7 +80,7 @@ define_class!(
         #[unsafe(method(layout))]
         fn layout(&self) {
             // SAFETY: NSView's standard layout pass on the main thread.
-            unsafe { msg_send![super(self), layout] };
+            let (): () = unsafe { msg_send![super(self), layout] };
             let id = self.ivars().surface_id.get();
             if id != 0 {
                 render_surface(id);
@@ -133,8 +133,9 @@ fn make_cg_image(width: usize, height: usize, pixels: Vec<u8>) -> Option<CFRetai
     let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
     let stride = width * 4;
     let byte_len = pixels.len();
-    let ptr = pixels.as_ptr();
     let owner = Box::into_raw(Box::new(pixels));
+    // SAFETY: `owner` is valid and non-null; the Vec's heap buffer lives until `release`.
+    let ptr = unsafe { (*owner).as_ptr() };
 
     // SAFETY: `owner` keeps the backing Vec alive until CoreGraphics invokes `release`.
     let provider = unsafe { CGDataProvider::with_data(owner.cast(), ptr.cast(), byte_len, Some(release)) };

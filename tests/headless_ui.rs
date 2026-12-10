@@ -428,12 +428,12 @@ fn video_double_click_toggles_fullscreen_without_window_drag() {
     app.engine().control().dispatch_event(
         video_surface_id,
         EventKind::PressDown,
-        EventPayload::Press(dbl_event.clone()),
+        EventPayload::Press(dbl_event),
     );
     app.engine().control().dispatch_event(
         video_surface_id,
         EventKind::Press,
-        EventPayload::Press(dbl_event.clone()),
+        EventPayload::Press(dbl_event),
     );
     let _ = app.next_change(WAIT);
 
@@ -456,7 +456,7 @@ fn video_double_click_toggles_fullscreen_without_window_drag() {
     app.engine().control().dispatch_event(
         video_surface_id,
         EventKind::PressDown,
-        EventPayload::Press(dbl_event.clone()),
+        EventPayload::Press(dbl_event),
     );
     app.engine().control().dispatch_event(
         video_surface_id,

@@ -37,6 +37,7 @@ pub(super) struct MpvCore {
     pub(super) client: Arc<MpvClient>,
     pub(super) paths: CinePaths,
     pub(super) emit: MpvEmitter,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(super) auto_window_resize: bool,
     pub(super) save_video_position: bool,
     pub(super) initial_settings: CineSettings,

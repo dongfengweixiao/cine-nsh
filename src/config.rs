@@ -249,7 +249,11 @@ impl CinePaths {
             &paths.last_playlist_file,
         ] {
             if !f.exists() {
-                let _ = fs::OpenOptions::new().create(true).write(true).open(f);
+                let _ = fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(false)
+                    .open(f);
             }
         }
 

@@ -277,11 +277,11 @@ impl CineState {
         self.toast_seq.set(next);
         self.toast_text.set(Some(msg.into()));
         let state = *self;
-        let _ = set_timeout(Duration::from_millis(2400), move || {
+        drop(set_timeout(Duration::from_millis(2400), move || {
             if state.toast_seq.get_untracked() == next {
                 state.toast_text.set(None);
             }
-        });
+        }));
     }
 
     pub fn flash_center_badge(&self, icon: impl Into<String>) {
@@ -292,11 +292,11 @@ impl CineState {
         self.center_badge_seq.set(next);
         self.center_badge.set(Some(icon.into()));
         let state = *self;
-        let _ = set_timeout(Duration::from_millis(385), move || {
+        drop(set_timeout(Duration::from_millis(385), move || {
             if state.center_badge_seq.get_untracked() == next {
                 state.center_badge.set(None);
             }
-        });
+        }));
     }
 
     /// Deduplicates Wayland/GTK4 synthetic motion events at unchanged coordinates
@@ -324,7 +324,7 @@ impl CineState {
         let next = self.osd_hide_seq.get_untracked().wrapping_add(1);
         self.osd_hide_seq.set(next);
         let state = *self;
-        let _ = set_timeout(Duration::from_millis(2000), move || {
+        drop(set_timeout(Duration::from_millis(2000), move || {
             if state.osd_hide_seq.get_untracked() != next {
                 return;
             }
@@ -342,7 +342,7 @@ impl CineState {
                     state.send_mpv("set_cursor_hidden", json!({ "hidden": true }));
                 }
             }
-        });
+        }));
     }
 
     pub fn video_track_count(&self) -> usize {
@@ -380,13 +380,13 @@ impl CineState {
         let next = self.click_delay_seq.get_untracked().wrapping_add(1);
         self.click_delay_seq.set(next);
         let state = *self;
-        let _ = set_timeout(Duration::from_millis(300), move || {
+        drop(set_timeout(Duration::from_millis(300), move || {
             if state.click_delay_seq.get_untracked() == next
                 && !state.speed_hold_active.get_untracked()
             {
                 state.toggle_pause();
             }
-        });
+        }));
     }
 
     /// Starts press-and-hold 2x speed boost.
@@ -397,7 +397,7 @@ impl CineState {
         let seq = self.speed_hold_seq.get_untracked().wrapping_add(1);
         self.speed_hold_seq.set(seq);
         let state = *self;
-        let _ = set_timeout(Duration::from_millis(500), move || {
+        drop(set_timeout(Duration::from_millis(500), move || {
             if state.speed_hold_seq.get_untracked() != seq
                 || state.idle.get_untracked()
                 || state.active_modal.get_untracked() != ActiveModal::None
@@ -416,7 +416,7 @@ impl CineState {
                 "show_text",
                 json!({ "text": format!("{}x ⏩︎", format_compact_speed(boosted)), "duration_ms": 100_000_000 }),
             );
-        });
+        }));
     }
 
     /// Ends press-and-hold 2x speed boost and restores previous playback speed.
@@ -1040,5 +1040,11 @@ impl CineState {
         self.close_popups();
         self.update_settings(|s| s.save_session = true);
         self.send_mpv("save_session", json!({ "clear": false, "close": true }));
+    }
+}
+
+impl Default for CineState {
+    fn default() -> Self {
+        Self::new()
     }
 }

@@ -53,7 +53,7 @@ pub fn CineApp() -> impl IntoElement {
             .attributes(attrs)
             .default_size(size(px(960.0), px(600.0)))
             .open(true)
-            .content(|| cine_player())
+            .content(cine_player)
             .into_element()
     } else {
         cine_player().into_element()
@@ -112,9 +112,9 @@ pub fn CinePlayer() -> impl IntoElement {
                 state.end_speed_hold();
             } else if state.window_inactive.get_untracked() {
                 let s = state;
-                let _ = set_timeout(std::time::Duration::from_millis(200), move || {
+                drop(set_timeout(std::time::Duration::from_millis(200), move || {
                     s.window_inactive.set(false);
-                });
+                }));
             }
         }
     });

@@ -192,7 +192,8 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP "stage\Cine H"
           New-Item -ItemType Directory -Force -Path $stage, "assets" | Out-Null
           Copy-Item "target\release\cine-h.exe" (Join-Path $stage "cine-h.exe") -Force
-          Copy-Item (Join-Path $env:MPV_LIB_DIR "libmpv-2.dll") (Join-Path $stage "libmpv-2.dll") -Force
+          $dllName = if ($env:MPV_DLL_NAME) { $env:MPV_DLL_NAME } else { "libmpv-2.dll" }
+          Copy-Item (Join-Path $env:MPV_LIB_DIR $dllName) (Join-Path $stage $dllName) -Force
           Copy-Item "assets\icons\apps\io.dongfengweixiao.cine.svg" (Join-Path $stage "io.dongfengweixiao.cine.svg") -Force
           Copy-Item "README.md" (Join-Path $stage "README.md") -Force
           if (Test-Path "LICENSE") { Copy-Item "LICENSE" (Join-Path $stage "LICENSE") -Force }

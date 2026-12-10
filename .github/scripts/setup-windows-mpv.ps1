@@ -1,6 +1,6 @@
 # Downloads prebuilt libmpv x86_64 Windows SDK (shinchiro/mpv-winbuild-cmake),
-# generates an MSVC import library (mpv.lib) from mpv.def, and exports
-# MPV_LIB_DIR + PATH for GitHub Actions steps.
+# generates an MSVC import library (mpv.lib) from mpv.def or via dumpbin /exports,
+# and exports MPV_LIB_DIR + PATH for GitHub Actions steps.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
@@ -37,43 +37,78 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $dllFile = Get-ChildItem -Path $extractDir -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
-$defFile = Get-ChildItem -Path $extractDir -Recurse -Filter "mpv.def" | Select-Object -First 1
-if (-not $dllFile -or -not $defFile) {
-    throw "Expected libmpv-2.dll and mpv.def inside $($asset.name)"
+if (-not $dllFile) {
+    $dllFile = Get-ChildItem -Path $extractDir -Recurse -Filter "*mpv*.dll" | Select-Object -First 1
+}
+if (-not $dllFile) {
+    Write-Host "Extracted files:"
+    Get-ChildItem -Path $extractDir -Recurse | Select-Object -ExpandProperty FullName | Write-Host
+    throw "Could not find libmpv DLL inside $($asset.name)"
 }
 
 $libDir = Join-Path $workDir "lib"
 New-Item -ItemType Directory -Force -Path $libDir | Out-Null
-Copy-Item -Path $dllFile.FullName -Destination (Join-Path $libDir "libmpv-2.dll") -Force
-Copy-Item -Path $defFile.FullName -Destination (Join-Path $libDir "mpv.def") -Force
+$dllDest = Join-Path $libDir $dllFile.Name
+Copy-Item -Path $dllFile.FullName -Destination $dllDest -Force
 
-# Locate MSVC lib.exe via vswhere so import library generation works across VS versions.
+# Locate MSVC Hostx64\x64 tools (lib.exe and dumpbin.exe) via vswhere.
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-$libExe = $null
+$msvcBinDir = $null
 if (Test-Path $vswhere) {
     $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if ($vsPath) {
-        $libExe = Get-ChildItem -Path (Join-Path $vsPath "VC\Tools\MSVC") -Recurse -Filter "lib.exe" |
+        $libCandidate = Get-ChildItem -Path (Join-Path $vsPath "VC\Tools\MSVC") -Recurse -Filter "lib.exe" |
             Where-Object { $_.FullName -match 'Hostx64\\x64\\lib\.exe$' } |
-            Select-Object -First 1 -ExpandProperty FullName
+            Select-Object -First 1
+        if ($libCandidate) {
+            $msvcBinDir = $libCandidate.DirectoryName
+        }
     }
 }
-if (-not $libExe) {
-    $cmd = Get-Command lib.exe -ErrorAction SilentlyContinue
-    if ($cmd) { $libExe = $cmd.Source }
-}
-if (-not $libExe) {
+
+$libExe = if ($msvcBinDir) { Join-Path $msvcBinDir "lib.exe" } else { (Get-Command lib.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source) }
+$dumpbinExe = if ($msvcBinDir) { Join-Path $msvcBinDir "dumpbin.exe" } else { (Get-Command dumpbin.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source) }
+if (-not $libExe -or -not (Test-Path $libExe)) {
     throw "Could not locate MSVC lib.exe to generate mpv.lib"
+}
+
+$defPath = Join-Path $libDir "mpv.def"
+$existingDef = Get-ChildItem -Path $extractDir -Recurse -Filter "*.def" | Select-Object -First 1
+if ($existingDef) {
+    Write-Host "Using bundled definition file: $($existingDef.Name)"
+    Copy-Item -Path $existingDef.FullName -Destination $defPath -Force
+} else {
+    if (-not $dumpbinExe -or -not (Test-Path $dumpbinExe)) {
+        throw "No .def file in archive and dumpbin.exe was not found to extract exports from $($dllFile.Name)"
+    }
+    Write-Host "Generating mpv.def from $($dllFile.Name) using $dumpbinExe..."
+    $dumpOut = & $dumpbinExe /exports $dllDest
+    if ($LASTEXITCODE -ne 0) {
+        throw "dumpbin /exports failed with exit code $LASTEXITCODE"
+    }
+    $symbols = @()
+    foreach ($line in $dumpOut) {
+        if ($line -match '^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+([A-Za-z_][A-Za-z0-9_@?]*)(?:\s|$)') {
+            $symbols += $Matches[1]
+        }
+    }
+    if ($symbols.Count -lt 10) {
+        throw "Unexpectedly found only $($symbols.Count) exported symbols in $($dllFile.Name)"
+    }
+    $defLines = @("LIBRARY $($dllFile.Name)", "EXPORTS") + ($symbols | ForEach-Object { "    $_" })
+    [System.IO.File]::WriteAllLines($defPath, $defLines)
+    Write-Host "Extracted $($symbols.Count) exported symbols into mpv.def"
 }
 
 $outLib = Join-Path $libDir "mpv.lib"
 Write-Host "Generating $outLib using $libExe..."
-& $libExe "/def:$(Join-Path $libDir 'mpv.def')" "/out:$outLib" "/machine:x64"
+& $libExe "/def:$defPath" "/name:$($dllFile.Name)" "/out:$outLib" "/machine:x64"
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outLib)) {
     throw "lib.exe failed to generate mpv.lib (exit $LASTEXITCODE)"
 }
 
 "MPV_LIB_DIR=$libDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+"MPV_DLL_NAME=$($dllFile.Name)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 $libDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-Write-Host "Configured MPV_LIB_DIR=$libDir"
+Write-Host "Configured MPV_LIB_DIR=$libDir (DLL: $($dllFile.Name))"
 Get-ChildItem $libDir

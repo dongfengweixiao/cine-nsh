@@ -5,7 +5,7 @@
 #![allow(non_camel_case_types, dead_code)]
 
 use std::{
-    ffi::{CStr, CString, c_char, c_double, c_int, c_uint, c_void},
+    ffi::{CStr, CString, c_char, c_double, c_int, c_void},
     ptr,
     sync::Arc,
 };
@@ -61,7 +61,7 @@ pub const MPV_RENDER_PARAM_SW_STRIDE: c_int = 19;
 pub const MPV_RENDER_PARAM_SW_POINTER: c_int = 20;
 
 #[cfg(target_os = "linux")]
-pub const GL_FRAMEBUFFER_BINDING: c_uint = 0x8CA6;
+pub const GL_FRAMEBUFFER_BINDING: std::ffi::c_uint = 0x8CA6;
 
 #[repr(C)]
 pub union mpv_node_union {
@@ -199,7 +199,7 @@ unsafe extern "C" {
 #[cfg(target_os = "linux")]
 unsafe extern "C" {
     fn eglGetProcAddress(procname: *const c_char) -> *mut c_void;
-    fn glGetIntegerv(pname: c_uint, data: *mut c_int);
+    fn glGetIntegerv(pname: std::ffi::c_uint, data: *mut c_int);
 }
 
 // --- Safe Rust Wrapper --------------------------------------------------------------------
