@@ -1,4 +1,4 @@
-//! Cine H — Video player built with Rust, NSH (Native Shell), and libmpv.
+//! Cine NSH — Video player built with Rust, NSH (Native Shell), and libmpv.
 
 #![cfg_attr(
     all(target_os = "windows", not(debug_assertions)),
@@ -46,7 +46,8 @@ fn parse_cli_args() -> (Vec<String>, Option<PathBuf>) {
 fn main() -> nsh_platform_linux::gtk4::glib::ExitCode {
     use nsh_platform_linux::{AppOptions, AppSource, Appearance, Limits, Root, run_app};
 
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .try_init();
 
     // Ensure GTK 4 uses the GL renderer for libmpv GLArea interop.
     if std::env::var_os("GSK_RENDERER").is_none() {
@@ -79,6 +80,7 @@ fn main() -> nsh_platform_linux::gtk4::glib::ExitCode {
         appearance: Appearance::Dark,
         limits: Limits::standalone(),
         background: is_screenshot,
+        fps: std::env::var_os("NSH_FPS").is_some_and(|v| v == "1"),
         ..AppOptions::default()
     };
 
@@ -95,7 +97,8 @@ fn main() -> nsh_platform_linux::gtk4::glib::ExitCode {
 fn main() -> std::process::ExitCode {
     use nsh_platform_windows::{AppOptions, AppSource, Appearance, Limits, Root, run_app};
 
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .try_init();
 
     let (initial_files, screenshot_path) = parse_cli_args();
     let app_id = APP_ID.to_owned();
@@ -122,7 +125,8 @@ fn main() -> std::process::ExitCode {
 fn main() -> std::process::ExitCode {
     use nsh_platform_macos::{AppOptions, AppSource, Appearance, Limits, Root, run_app};
 
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .try_init();
 
     let (initial_files, screenshot_path) = parse_cli_args();
     let app_id = APP_ID.to_owned();

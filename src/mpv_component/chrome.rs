@@ -18,7 +18,7 @@ pub(super) type OverlayMenuSlot = Rc<RefCell<Option<(glib::WeakRef<gtk::Overlay>
 
 /// Overrides NSH's default `windowcontrols button:hover` rectangular highlight so GTK's
 /// native minimize/maximize/close controls render clean Libadwaita-style circles alongside
-/// Cine H's overlay Main Menu button.
+/// Cine NSH's overlay Main Menu button.
 const WINDOW_CONTROLS_CSS: &str = "
 windowcontrols.nsh-on-dark button,
 windowcontrols.nsh-on-dark button:hover,
@@ -112,6 +112,21 @@ button.cine-main-menu-btn.cine-chrome-dimmed {
 
 button.cine-main-menu-btn.cine-chrome-hidden {
   opacity: 0;
+}
+
+window.nsh-window.csd:not(.maximized):not(.fullscreen):not(.tiled):not(.solid-csd) {
+  border-radius: 12px;
+}
+
+window.nsh-window.csd:not(.maximized):not(.fullscreen):not(.tiled):not(.solid-csd) > overlay {
+  border-radius: 12px;
+}
+
+window.nsh-window.csd.maximized > overlay,
+window.nsh-window.csd.fullscreen > overlay,
+window.nsh-window.csd.tiled > overlay,
+window.nsh-window.solid-csd > overlay {
+  border-radius: 0;
 }
 ";
 
@@ -231,6 +246,11 @@ pub(super) fn ensure_overlay_menu_button(
     chrome_state: &Rc<RefCell<ChromeSyncState>>,
     ctx: &ComponentContext,
 ) -> bool {
+    if let Some(child) = win.child()
+        && let Ok(top_overlay) = child.downcast::<gtk::Overlay>()
+    {
+        top_overlay.set_overflow(gtk::Overflow::Hidden);
+    }
     if slot.borrow().is_some() {
         return true;
     }
@@ -242,6 +262,7 @@ pub(super) fn ensure_overlay_menu_button(
     else {
         return false;
     };
+    overlay.set_overflow(gtk::Overflow::Hidden);
 
     let icon = gtk::Image::from_icon_name("open-menu-symbolic");
     icon.set_pixel_size(16);

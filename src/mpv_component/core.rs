@@ -46,12 +46,10 @@ pub(super) struct MpvCore {
 }
 
 impl MpvCore {
-    pub(super) fn new(emit: MpvEmitter) -> Self {
+    pub(super) fn new(emit: MpvEmitter) -> Result<Self, String> {
         let paths = CinePaths::resolve();
         let settings = CineSettings::load(&paths);
-        let client = Arc::new(
-            create_configured_mpv(&paths, &settings).expect("Failed to initialize libmpv"),
-        );
+        let client = Arc::new(create_configured_mpv(&paths, &settings)?);
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let event_thread = spawn_event_loop(
@@ -61,7 +59,7 @@ impl MpvCore {
             paths.clone(),
         );
 
-        Self {
+        Ok(Self {
             client,
             paths,
             emit,
@@ -70,7 +68,7 @@ impl MpvCore {
             initial_settings: settings,
             stop_flag,
             event_thread: Some(event_thread),
-        }
+        })
     }
 
     /// Loads CLI-supplied files or restores the saved session after the render surface is ready.
@@ -740,10 +738,8 @@ pub(super) struct ThumbCore {
 }
 
 impl ThumbCore {
-    pub(super) fn new() -> Self {
-        let client = Arc::new(
-            create_thumb_mpv().expect("Failed to initialize thumbnail preview libmpv"),
-        );
+    pub(super) fn new() -> Result<Self, String> {
+        let client = Arc::new(create_thumb_mpv()?);
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_c = Arc::clone(&stop_flag);
@@ -759,7 +755,7 @@ impl ThumbCore {
             })
             .ok();
 
-        Self {
+        Ok(Self {
             client,
             loaded_path: String::new(),
             last_seek_at: Instant::now()
@@ -767,7 +763,7 @@ impl ThumbCore {
                 .unwrap_or_else(Instant::now),
             stop_flag,
             event_thread,
-        }
+        })
     }
 
     pub(super) fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {

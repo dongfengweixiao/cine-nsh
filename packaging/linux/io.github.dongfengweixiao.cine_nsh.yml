@@ -1,0 +1,41 @@
+app-id: io.github.dongfengweixiao.cine_nsh
+runtime: org.gnome.Platform
+runtime-version: '48'
+sdk: org.gnome.Sdk
+command: cine-nsh
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=host:ro
+  - --filesystem=xdg-pictures:create
+  - --talk-name=org.freedesktop.portal.Desktop
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --env=GSK_RENDERER=gl
+
+modules:
+  - name: cine-nsh
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 cine-nsh /app/bin/cine-nsh
+      - mkdir -p /app/lib
+      - if [ -d libs ] && [ -n "$(ls -A libs 2>/dev/null)" ]; then cp -a libs/. /app/lib/; fi
+      - install -Dm644 io.github.dongfengweixiao.cine_nsh.desktop /app/share/applications/io.github.dongfengweixiao.cine_nsh.desktop
+      - install -Dm644 io.github.dongfengweixiao.cine_nsh.svg /app/share/icons/hicolor/scalable/apps/io.github.dongfengweixiao.cine_nsh.svg
+      - install -Dm644 io.github.dongfengweixiao.cine_nsh.metainfo.xml /app/share/metainfo/io.github.dongfengweixiao.cine_nsh.metainfo.xml
+    sources:
+      - type: file
+        path: stage/cine-nsh
+      - type: dir
+        path: stage/libs
+        dest: libs
+      - type: file
+        path: io.github.dongfengweixiao.cine_nsh.desktop
+      - type: file
+        path: io.github.dongfengweixiao.cine_nsh.metainfo.xml
+      - type: file
+        path: io.github.dongfengweixiao.cine_nsh.svg

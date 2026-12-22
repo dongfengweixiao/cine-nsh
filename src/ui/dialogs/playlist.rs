@@ -1,16 +1,20 @@
-//! Playlist Bottom Sheet modal with live search, drag reorder, add dropdown, and item actions.
+//! Playlist Bottom Sheet modal with virtualized `list()`, live search, drag reorder,
+//! add dropdown, and contextual item actions.
 
 use nsh_core::prelude::*;
+use nsh_longbridge::{
+    DropdownMenuEvent, Size, dropdown_menu, dropdown_menu_item, dropdown_menu_shortcut, spinner,
+};
 
 use crate::{
-    config::{PlaylistItemKind, classify_playlist_item, fold_search_text, is_local_path},
+    config::{PlaylistItemKind, fold_search_text, is_local_path},
     state::{ActiveModal, CineState, PlaylistItem},
     ui::{
         components::{
-            context_action_chip, empty_state, menu_action_row, modal_close_button, popover_card,
-            search_input_box, sheet_header_icon_button,
+            context_action_chip, empty_state, modal_close_button, search_input_box,
+            sheet_header_icon_button,
         },
-        icons::{Icon, icon},
+        icons::{Icon, icon, icon_reactive},
         theme::{ACCENT, TEXT_PRIMARY, TEXT_SECONDARY, c_rgb, c_rgba, drop_shadow, separator_line},
     },
 };
@@ -45,11 +49,18 @@ fn playlist_item_icon(kind: PlaylistItemKind) -> (Icon, f32) {
 }
 
 pub(super) fn playlist_sheet(state: CineState) -> View {
+    // Cached filtered playlist shared between header item count and virtualized list.
+    let filtered = computed(move || {
+        let items = state.playlist.get();
+        let query = state.playlist_search.get();
+        filter_playlist_items(&items, &query)
+    });
+
     view()
         .relative()
         .w_full()
         .max_w(px(650.0))
-        .h_full()
+        .h(move || px((window().height.0 - 20.0).max(260.0)))
         .rounded_t(px(16.0))
         .bg(c_rgba(0x050506, 0.94))
         .border_t_1()
@@ -78,15 +89,51 @@ pub(super) fn playlist_sheet(state: CineState) -> View {
                         .flex_row()
                         .items_center()
                         .gap(px(4.0))
-                        .child(sheet_header_icon_button(
-                            Icon::ListAdd,
-                            state.t("Add"),
-                            move || state.playlist_add_menu_open.get(),
-                            move || {
-                                state.playlist_row_menu.set(None);
-                                state.playlist_add_menu_open.update(|v| *v = !*v);
-                            },
-                        ))
+                        .child(
+                            dropdown_menu()
+                                .open(move || Some(state.playlist_add_menu_open.get()))
+                                .on_open_change(move |e: &DropdownMenuEvent| {
+                                    if let DropdownMenuEvent::OpenChange(open, _) = e {
+                                        if *open {
+                                            state.playlist_row_menu.set(None);
+                                        }
+                                        state.playlist_add_menu_open.set(*open);
+                                    }
+                                })
+                                .trigger(sheet_header_icon_button(
+                                    Icon::ListAdd,
+                                    state.t("Add"),
+                                    move || state.playlist_add_menu_open.get(),
+                                    || {},
+                                ))
+                                .child(
+                                    dropdown_menu_item()
+                                        .on_select(move || {
+                                            state.playlist_add_menu_open.set(false);
+                                            state.prompt_open_files(true);
+                                        })
+                                        .child(state.t("Add Files"))
+                                        .child(dropdown_menu_shortcut().child("Ctrl+Shift+O")),
+                                )
+                                .child(
+                                    dropdown_menu_item()
+                                        .on_select(move || {
+                                            state.playlist_add_menu_open.set(false);
+                                            state.prompt_open_folder(true);
+                                        })
+                                        .child(state.t("Add Folder"))
+                                        .child(dropdown_menu_shortcut().child("Ctrl+Shift+I")),
+                                )
+                                .child(
+                                    dropdown_menu_item()
+                                        .on_select(move || {
+                                            state.playlist_add_menu_open.set(false);
+                                            state.open_modal(ActiveModal::OpenUrl { append: true });
+                                        })
+                                        .child(state.t("Add URL"))
+                                        .child(dropdown_menu_shortcut().child("Ctrl+Shift+U")),
+                                ),
+                        )
                         .child(sheet_header_icon_button(
                             Icon::Search,
                             state.t("Search"),
@@ -99,24 +146,16 @@ pub(super) fn playlist_sheet(state: CineState) -> View {
                                 state.t("Save Playlist"),
                                 false,
                                 move || {
-                                    if !state.playlist.get_untracked().is_empty() {
-                                        state.playlist_add_menu_open.set(false);
-                                        state.playlist_row_menu.set(None);
-                                        state.prompt_save_playlist();
-                                    }
+                                    state.playlist_add_menu_open.set(false);
+                                    state.playlist_row_menu.set(None);
+                                    state.prompt_save_playlist();
                                 },
                             )
-                            .opacity(move || {
-                                if state.playlist.get().is_empty() {
-                                    0.38_f32
-                                } else {
-                                    1.0_f32
-                                }
-                            }),
+                            .disabled(move || state.playlist.with(Vec::is_empty)),
                         )
                         .child(when(
                             move || state.loading.get(),
-                            || view().pl(px(4.0)).child(icon(Icon::Spinner, 16.0)),
+                            || view().pl(px(4.0)).child(spinner().size(Size::Sm)),
                         )),
                 )
                 .child(
@@ -135,13 +174,7 @@ pub(super) fn playlist_sheet(state: CineState) -> View {
                         )
                         .child(
                             text(move || {
-                                let items = state.playlist.get();
-                                let query = state.playlist_search.get();
-                                let count = if query.trim().is_empty() {
-                                    items.len()
-                                } else {
-                                    filter_playlist_items(&items, &query).len()
-                                };
+                                let count = filtered.with(Vec::len);
                                 state.tn_count("{n} item", "{n} items", count)
                             })
                             .text_size(px(11.0))
@@ -181,297 +214,283 @@ pub(super) fn playlist_sheet(state: CineState) -> View {
             },
         ))
         .child(separator_line())
-        // Scrollable Adwaita boxed card list
+        // Virtualized playlist list (recycled cells; zero per-render disk I/O)
         .child(
-            scroll().flex_1().child(
-                view()
-                    .w_full()
-                    .px(px(12.0))
-                    .pt(px(10.0))
-                    .pb(px(22.0))
-                    .flex()
-                    .flex_col()
-                    .child(dynamic(move || {
-                        let all_items = state.playlist.get();
-                        let total = all_items.len();
-                        let query = state.playlist_search.get();
-                        let filtered = filter_playlist_items(&all_items, &query);
-                        let open_row_menu = state.playlist_row_menu.get();
+            list(
+                move || filtered.with(Vec::len),
+                move |at| playlist_virtual_row(state, filtered, at),
+            )
+            .flex_1()
+            .w_full()
+            .min_h(px(0.0))
+            .estimated_item_size(px(48.0))
+            .content_padding_x(px(12.0))
+            .content_padding_top(px(10.0))
+            .content_padding_bottom(px(22.0))
+            .row_gap(px(2.0))
+            .key_at(move |i| {
+                filtered.with(|items| {
+                    items
+                        .get(i)
+                        .map(|it| (it.index, it.filename.clone()))
+                        .unwrap_or_default()
+                })
+            })
+            .empty(dynamic(move || {
+                let total = state.playlist.with(Vec::len);
+                empty_state(
+                    None,
+                    Some(state.t(if total == 0 {
+                        "Playlist is empty"
+                    } else {
+                        "No Results Found"
+                    })),
+                    64.0,
+                )
+                .into_element()
+            })),
+        )
+}
 
-                        if filtered.is_empty() {
-                            return empty_state(
-                                None,
-                                Some(state.t(if total == 0 {
-                                    "Playlist is empty"
-                                } else {
-                                    "No Results Found"
-                                })),
-                                64.0,
+fn playlist_virtual_row(
+    state: CineState,
+    filtered: Memo<Vec<PlaylistItem>>,
+    at: Position,
+) -> View {
+    let current_item = move || filtered.with(|items| items.get(at.index()).cloned());
+    let current_item_untracked = move || {
+        let pos = at.index();
+        filtered.with_untracked(|items| items.get(pos).cloned())
+    };
+    let is_row_menu_open = move || {
+        let open = state.playlist_row_menu.get();
+        current_item().is_some_and(|it| open == Some(it.index))
+    };
+
+    view()
+        .w_full()
+        .rounded_lg()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .child(
+            view()
+                .w_full()
+                .min_h(px(46.0))
+                .px(px(14.0))
+                .py(px(8.0))
+                .bg(move || {
+                    if current_item().is_some_and(|it| it.playing) {
+                        c_rgba(0x52525E, 0.72)
+                    } else {
+                        c_rgba(0x3C3C3E, 0.56)
+                    }
+                })
+                .hover(|s| s.bg(c_rgba(0x5A5A64, 0.78)))
+                .active(|s| s.bg(c_rgba(0x666672, 0.84)))
+                .opacity(move || {
+                    let drag_from = state.playlist_drag_from.get();
+                    if current_item().is_some_and(|it| drag_from == Some(it.index)) {
+                        0.55_f32
+                    } else {
+                        1.0_f32
+                    }
+                })
+                .style_when(
+                    move || {
+                        let from = state.playlist_drag_from.get();
+                        let over = state.playlist_drag_over.get();
+                        current_item().is_some_and(|it| {
+                            from.is_some() && from != Some(it.index) && over == Some(it.index)
+                        })
+                    },
+                    |s| s.border_t(px(2.0)).border_t_color(c_rgb(ACCENT)),
+                )
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .cursor_pointer()
+                .on_press_down(move |_: &PressEvent| {
+                    if let Some(it) = current_item_untracked() {
+                        state.playlist_drag_from.set(Some(it.index));
+                        state.playlist_drag_over.set(Some(it.index));
+                    }
+                })
+                .on_mouse_enter(move |_: &MouseEvent| {
+                    if state.playlist_drag_from.get_untracked().is_some()
+                        && let Some(it) = current_item_untracked()
+                    {
+                        state.playlist_drag_over.set(Some(it.index));
+                    }
+                })
+                .on_mouse_up(move |_: &MouseEvent| {
+                    let from = state.playlist_drag_from.get_untracked();
+                    state.playlist_drag_from.set(None);
+                    state.playlist_drag_over.set(None);
+                    if let (Some(src), Some(it)) = (from, current_item_untracked())
+                        && src != it.index
+                    {
+                        state.playlist_move_to_slot(src, it.index);
+                    }
+                })
+                .on_press(move |_: &PressEvent| {
+                    state.playlist_add_menu_open.set(false);
+                    state.playlist_row_menu.set(None);
+                    state.playlist_drag_from.set(None);
+                    state.playlist_drag_over.set(None);
+                    if let Some(it) = current_item_untracked() {
+                        state.playlist_play(it.index);
+                    }
+                })
+                .on_context_menu(move |_: &ContextMenuEvent| {
+                    state.playlist_add_menu_open.set(false);
+                    state.playlist_drag_from.set(None);
+                    state.playlist_drag_over.set(None);
+                    if let Some(it) = current_item_untracked() {
+                        state.playlist_row_menu.set(Some(it.index));
+                    }
+                })
+                .child(
+                    icon_reactive(
+                        move || {
+                            current_item()
+                                .map(|it| playlist_item_icon(it.kind).0)
+                                .unwrap_or(Icon::Multimedia)
+                        },
+                        16.0,
+                    )
+                    .opacity(move || {
+                        current_item()
+                            .map(|it| playlist_item_icon(it.kind).1)
+                            .unwrap_or(1.0_f32)
+                    }),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(
+                            text(move || {
+                                current_item().map(|it| it.title).unwrap_or_default()
+                            })
+                            .text_size(px(13.5))
+                            .style_when(
+                                move || current_item().is_some_and(|it| it.playing),
+                                |s| s.font_weight(FontWeight::SEMIBOLD),
                             )
-                            .into_element();
-                        }
-
-                        let shown_len = filtered.len();
-                        let mut card_list = view()
-                            .w_full()
-                            .rounded_xl()
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(c_rgba(0x000000, 0.50))
-                            .flex()
-                            .flex_col();
-
-                        for (pos_in_list, item) in filtered.into_iter().enumerate() {
-                            let idx = item.index;
-                            let is_playing = item.playing;
-                            let is_last = pos_in_list + 1 == shown_len;
-                            let is_local = is_local_path(&item.filename);
-                            let kind = classify_playlist_item(&item.filename);
-                            let (kind_icon, kind_opacity) = playlist_item_icon(kind);
-                            let path_clone = item.filename.clone();
-                            let row_actions_label =
-                                format!("{}: {}", state.t("Item Actions"), item.title);
-                            let row_menu_open = open_row_menu == Some(idx);
-
-                            let base_bg = if is_playing {
-                                c_rgba(0x52525E, 0.72)
-                            } else {
-                                c_rgba(0x3C3C3E, 0.56)
-                            };
-
-                            let mut row = view()
-                                .w_full()
-                                .min_h(px(46.0))
-                                .px(px(14.0))
-                                .py(px(8.0))
-                                .bg(base_bg)
-                                .hover(|s| s.bg(c_rgba(0x5A5A64, 0.78)))
-                                .active(|s| s.bg(c_rgba(0x666672, 0.84)))
-                                .opacity(move || {
-                                    if state.playlist_drag_from.get() == Some(idx) {
-                                        0.55_f32
+                            .text_color(c_rgb(TEXT_PRIMARY))
+                            .opacity(move || {
+                                current_item()
+                                    .map(|it| playlist_item_icon(it.kind).1)
+                                    .unwrap_or(1.0_f32)
+                            })
+                            .truncate(),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            view()
+                                .w(px(24.0))
+                                .h(px(24.0))
+                                .rounded_full()
+                                .opacity(move || if is_row_menu_open() { 1.0_f32 } else { 0.0_f32 })
+                                .bg(move || {
+                                    if is_row_menu_open() {
+                                        c_rgba(0xFFFFFF, 0.18)
                                     } else {
-                                        1.0_f32
+                                        c_rgba(0xFFFFFF, 0.0)
                                     }
                                 })
-                                .style_when(
-                                    move || {
-                                        let from = state.playlist_drag_from.get();
-                                        from.is_some()
-                                            && from != Some(idx)
-                                            && state.playlist_drag_over.get() == Some(idx)
-                                    },
-                                    |s| s.border_t(px(2.0)).border_t_color(c_rgb(ACCENT)),
-                                )
+                                .hover(|s| s.opacity(1.0).bg(c_rgba(0xFFFFFF, 0.16)))
                                 .flex()
-                                .flex_row()
                                 .items_center()
-                                .gap(px(12.0))
+                                .justify_center()
                                 .cursor_pointer()
-                                .on_press_down(move |_: &PressEvent| {
-                                    state.playlist_drag_from.set(Some(idx));
-                                    state.playlist_drag_over.set(Some(idx));
+                                .role(AccessibilityRole::Button)
+                                .label(move || {
+                                    let title =
+                                        current_item().map(|it| it.title).unwrap_or_default();
+                                    format!("{}: {title}", state.t("Item Actions"))
                                 })
-                                .on_mouse_enter(move |_: &MouseEvent| {
-                                    if state.playlist_drag_from.get_untracked().is_some() {
-                                        state.playlist_drag_over.set(Some(idx));
-                                    }
-                                })
-                                .on_mouse_up(move |_: &MouseEvent| {
-                                    let from = state.playlist_drag_from.get_untracked();
-                                    state.playlist_drag_from.set(None);
-                                    state.playlist_drag_over.set(None);
-                                    if let Some(src) = from
-                                        && src != idx
-                                    {
-                                        state.playlist_move_to_slot(src, idx);
-                                    }
-                                })
+                                .on_press_down(|_: &PressEvent| {})
                                 .on_press(move |_: &PressEvent| {
                                     state.playlist_add_menu_open.set(false);
-                                    state.playlist_row_menu.set(None);
-                                    state.playlist_drag_from.set(None);
-                                    state.playlist_drag_over.set(None);
-                                    state.playlist_play(idx);
+                                    if let Some(it) = current_item_untracked() {
+                                        let idx = it.index;
+                                        state.playlist_row_menu.update(|cur| {
+                                            if *cur == Some(idx) {
+                                                *cur = None;
+                                            } else {
+                                                *cur = Some(idx);
+                                            }
+                                        });
+                                    }
                                 })
-                                .on_context_menu(move |_: &ContextMenuEvent| {
-                                    state.playlist_add_menu_open.set(false);
-                                    state.playlist_drag_from.set(None);
-                                    state.playlist_drag_over.set(None);
-                                    state.playlist_row_menu.set(Some(idx));
-                                });
-
-                            if !is_last || row_menu_open {
-                                row = row.border_b_1().border_color(c_rgba(0x000000, 0.45));
-                            }
-
-                            row = row
-                                .child(icon(kind_icon, 16.0).opacity(kind_opacity))
-                                .child(
-                                    view()
-                                        .flex_1()
-                                        .flex()
-                                        .flex_col()
-                                        .overflow_hidden()
-                                        .child(
-                                            text(item.title)
-                                                .text_size(px(13.5))
-                                                .font_weight(if is_playing {
-                                                    FontWeight::SEMIBOLD
-                                                } else {
-                                                    FontWeight::NORMAL
-                                                })
-                                                .text_color(c_rgb(TEXT_PRIMARY))
-                                                .opacity(kind_opacity)
-                                                .truncate(),
-                                        ),
-                                );
-
-                            let mut trailing = view()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(4.0))
-                                .child(
-                                    view()
-                                        .w(px(24.0))
-                                        .h(px(24.0))
-                                        .rounded_full()
-                                        .opacity(if row_menu_open { 1.0_f32 } else { 0.0_f32 })
-                                        .bg(if row_menu_open {
-                                            c_rgba(0xFFFFFF, 0.18)
-                                        } else {
-                                            c_rgba(0xFFFFFF, 0.0)
-                                        })
-                                        .hover(|s| s.opacity(1.0).bg(c_rgba(0xFFFFFF, 0.16)))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .role(AccessibilityRole::Button)
-                                        .label(row_actions_label)
-                                        .on_press_down(|_: &PressEvent| {})
-                                        .on_press(move |_: &PressEvent| {
-                                            state.playlist_add_menu_open.set(false);
-                                            state.playlist_row_menu.update(|cur| {
-                                                if *cur == Some(idx) {
-                                                    *cur = None;
-                                                } else {
-                                                    *cur = Some(idx);
-                                                }
-                                            });
-                                        })
-                                        .child(
-                                            text("⋯")
-                                                .text_size(px(14.0))
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(c_rgb(TEXT_SECONDARY)),
-                                        ),
-                                );
-
-                            if is_playing {
-                                trailing = trailing.child(icon(Icon::Play, 14.0));
-                            }
-
-                            row = row.child(trailing);
-                            card_list = card_list.child(row);
-
-                            if row_menu_open {
-                                let mut ctx_bar = view()
-                                    .w_full()
-                                    .px(px(14.0))
-                                    .py(px(7.0))
-                                    .bg(c_rgba(0x1B1C22, 0.96))
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_end()
-                                    .gap(px(6.0))
-                                    .on_press(|_: &PressEvent| {});
-
-                                if !is_last {
-                                    ctx_bar = ctx_bar
-                                        .border_b_1()
-                                        .border_color(c_rgba(0x000000, 0.55));
-                                }
-
-                                if idx > 0 {
-                                    ctx_bar = ctx_bar.child(context_action_chip(
-                                        state.t("Move Up"),
-                                        false,
-                                        move || state.playlist_move_to_slot(idx, idx - 1),
-                                    ));
-                                }
-                                if idx + 1 < total {
-                                    ctx_bar = ctx_bar.child(context_action_chip(
-                                        state.t("Move Down"),
-                                        false,
-                                        move || state.playlist_move_to_slot(idx, idx + 1),
-                                    ));
-                                }
-                                if is_local {
-                                    ctx_bar = ctx_bar.child(context_action_chip(
-                                        state.t("Open Item Location"),
-                                        false,
-                                        move || {
-                                            state.playlist_row_menu.set(None);
-                                            state.reveal_file(path_clone.clone());
-                                        },
-                                    ));
-                                }
-                                ctx_bar = ctx_bar.child(context_action_chip(
-                                    state.t("Remove from Playlist"),
-                                    true,
-                                    move || state.playlist_remove(idx),
-                                ));
-
-                                card_list = card_list.child(ctx_bar);
-                            }
-                        }
-
-                        card_list.into_element()
-                    })),
-            ),
+                                .child(icon(Icon::Ellipsis, 14.0)),
+                        )
+                        .child(when(
+                            move || current_item().is_some_and(|it| it.playing),
+                            || icon(Icon::Play, 14.0),
+                        )),
+                ),
         )
-        // Floating Add dropdown popover anchored under the `+` button
-        .child(when(
-            move || state.playlist_add_menu_open.get(),
-            move || {
-                view()
-                    .absolute()
-                    .top(px(50.0))
-                    .left(px(12.0))
-                    .z_index(20)
-                    .child(
-                        popover_card(236.0)
-                            .child(menu_action_row(
-                                state.t("Add Files"),
-                                Some("Ctrl+Shift+O"),
-                                false,
-                                move || {
-                                    state.playlist_add_menu_open.set(false);
-                                    state.prompt_open_files(true);
-                                },
-                            ))
-                            .child(menu_action_row(
-                                state.t("Add Folder"),
-                                Some("Ctrl+Shift+I"),
-                                false,
-                                move || {
-                                    state.playlist_add_menu_open.set(false);
-                                    state.prompt_open_folder(true);
-                                },
-                            ))
-                            .child(menu_action_row(
-                                state.t("Add URL"),
-                                Some("Ctrl+Shift+U"),
-                                false,
-                                move || {
-                                    state.playlist_add_menu_open.set(false);
-                                    state.open_modal(ActiveModal::OpenUrl { append: true });
-                                },
-                            )),
-                    )
-            },
-        ))
+        .child(when(is_row_menu_open, move || {
+            let Some(it) = current_item_untracked() else {
+                return view();
+            };
+            let idx = it.index;
+            let total = state.playlist.with_untracked(Vec::len);
+            let is_local = is_local_path(&it.filename);
+            let path_clone = it.filename;
+
+            let mut ctx_bar = view()
+                .w_full()
+                .px(px(14.0))
+                .py(px(7.0))
+                .bg(c_rgba(0x1B1C22, 0.96))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .gap(px(6.0))
+                .on_press(|_: &PressEvent| {});
+
+            if idx > 0 {
+                ctx_bar = ctx_bar.child(context_action_chip(
+                    state.t("Move Up"),
+                    false,
+                    move || state.playlist_move_to_slot(idx, idx - 1),
+                ));
+            }
+            if idx + 1 < total {
+                ctx_bar = ctx_bar.child(context_action_chip(
+                    state.t("Move Down"),
+                    false,
+                    move || state.playlist_move_to_slot(idx, idx + 1),
+                ));
+            }
+            if is_local {
+                ctx_bar = ctx_bar.child(context_action_chip(
+                    state.t("Open Item Location"),
+                    false,
+                    move || {
+                        state.playlist_row_menu.set(None);
+                        state.reveal_file(path_clone.clone());
+                    },
+                ));
+            }
+            ctx_bar.child(context_action_chip(
+                state.t("Remove from Playlist"),
+                true,
+                move || state.playlist_remove(idx),
+            ))
+        }))
 }

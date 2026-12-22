@@ -51,27 +51,14 @@ impl CineState {
                 self.loading.set(loading);
             }
             "file_loaded" => {
-                self.ab_loop_a.set(false);
-                self.ab_loop_b.set(false);
-                self.ab_loop_a_time.set(None);
-                self.ab_loop_b_time.set(None);
+                batch(|| {
+                    self.ab_loop_a.set(false);
+                    self.ab_loop_b.set(false);
+                    self.ab_loop_a_time.set(None);
+                    self.ab_loop_b_time.set(None);
+                });
                 self.bump_osd();
-                if self.settings.get_untracked().auto_window_resize {
-                    self.send_mpv("auto_resize_window", json!({}));
-                }
-            }
-            "color_picked" => {
-                if let (Some(key), Some(color)) = (
-                    event.data.get("key").and_then(|v| v.as_str()),
-                    event.data.get("color").and_then(|v| v.as_str()),
-                ) {
-                    let color = color.to_owned();
-                    self.update_settings(|s| match key {
-                        "subtitle_color" => s.subtitle_color = color,
-                        "subtitle_bg_color" => s.subtitle_bg_color = color,
-                        _ => {}
-                    });
-                }
+                self.auto_resize_window();
             }
             "font_picked" => {
                 if let Some(font) = event.data.get("font").and_then(|v| v.as_str()) {
@@ -114,29 +101,35 @@ impl CineState {
             "idle-active" => {
                 if let Some(idle) = value.as_bool() {
                     let prev_idle = self.idle.get_untracked();
-                    self.idle.set(idle);
                     if idle {
-                        self.osd_hovered.set(false);
-                        self.osd_visible.set(true);
+                        let close_pl = self.active_modal.get_untracked() == ActiveModal::Playlist;
+                        batch(|| {
+                            self.idle.set(true);
+                            self.osd_hovered.set(false);
+                            self.osd_visible.set(true);
+                            self.loading.set(false);
+                            self.buffering.set(false);
+                            self.title.set(APP_NAME.to_owned());
+                            self.time_pos.set(0.0);
+                            self.duration.set(0.0);
+                            self.tracks.set(Vec::new());
+                            self.chapters.set(Vec::new());
+                            self.editions.set(Vec::new());
+                            self.ab_loop_a.set(false);
+                            self.ab_loop_b.set(false);
+                            self.ab_loop_a_time.set(None);
+                            self.ab_loop_b_time.set(None);
+                            self.seek_hover_ratio.set(None);
+                        });
                         self.send_mpv("set_cursor_hidden", json!({ "hidden": false }));
-                        self.loading.set(false);
-                        self.buffering.set(false);
-                        self.title.set(APP_NAME.to_owned());
-                        self.time_pos.set(0.0);
-                        self.duration.set(0.0);
-                        self.tracks.set(Vec::new());
-                        self.chapters.set(Vec::new());
-                        self.editions.set(Vec::new());
-                        self.ab_loop_a.set(false);
-                        self.ab_loop_b.set(false);
-                        self.ab_loop_a_time.set(None);
-                        self.ab_loop_b_time.set(None);
-                        self.seek_hover_ratio.set(None);
-                        if self.active_modal.get_untracked() == ActiveModal::Playlist {
+                        if close_pl {
                             self.close_modal();
                         }
-                    } else if prev_idle {
-                        self.bump_osd();
+                    } else {
+                        self.idle.set(false);
+                        if prev_idle {
+                            self.bump_osd();
+                        }
                     }
                 }
             }
@@ -224,32 +217,22 @@ impl CineState {
             "video-params/rotate" => {
                 if let Some(r) = value.as_i64() {
                     self.video_rotate.set(r);
-                    if self.settings.get_untracked().auto_window_resize {
-                        self.send_mpv("auto_resize_window", json!({ "rotate": r }));
-                    }
+                    self.auto_resize_window();
                 }
             }
             "video-out-params/dw" => {
                 if let Some(dw) = value.as_i64() {
                     self.video_dwidth.set(dw);
-                    let dh = self.video_dheight.get_untracked();
-                    if dw > 0 && dh > 0 && self.settings.get_untracked().auto_window_resize {
-                        self.send_mpv(
-                            "auto_resize_window",
-                            json!({ "w": dw, "h": dh, "rotate": self.video_rotate.get_untracked() }),
-                        );
+                    if dw > 0 && self.video_dheight.get_untracked() > 0 {
+                        self.auto_resize_window();
                     }
                 }
             }
             "video-out-params/dh" => {
                 if let Some(dh) = value.as_i64() {
                     self.video_dheight.set(dh);
-                    let dw = self.video_dwidth.get_untracked();
-                    if dw > 0 && dh > 0 && self.settings.get_untracked().auto_window_resize {
-                        self.send_mpv(
-                            "auto_resize_window",
-                            json!({ "w": dw, "h": dh, "rotate": self.video_rotate.get_untracked() }),
-                        );
+                    if dh > 0 && self.video_dwidth.get_untracked() > 0 {
+                        self.auto_resize_window();
                     }
                 }
             }
@@ -282,12 +265,7 @@ impl CineState {
                                 .or_else(|| item.get("playing"))
                                 .and_then(|v| v.as_bool())
                                 .unwrap_or(false);
-                            Some(PlaylistItem {
-                                index: i,
-                                filename,
-                                title,
-                                playing,
-                            })
+                            Some(PlaylistItem::new(i, filename, title, playing))
                         })
                         .collect();
                     self.playlist_count.set(items.len() as i64);

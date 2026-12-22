@@ -9,26 +9,28 @@ pub mod start_page;
 pub mod theme;
 
 use nsh_core::{
-    desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes},
-    element::desktop::window as desktop_window,
-    platform::Idiom,
+    desktop::{MenuRole, TitleBarOptions, TitleBarStyle, WindowAttributes},
+    element::desktop::{MenuItem, set_application_menu, window as desktop_window},
+    platform::{Idiom, Os},
     prelude::*,
+};
+use nsh_longbridge::{
+    context_menu, dropdown_menu_item, dropdown_menu_separator, dropdown_menu_shortcut,
 };
 use serde_json::json;
 
 use crate::{
     config::{APP_NAME, PrimaryClickAction, SecondaryClickAction},
     mpv_component::MPV_COMPONENT_NAME,
-    state::{ActiveModal, ActivePopover, CineState, ContextMenuPos},
+    state::{ActiveModal, ActivePopover, CineState},
     ui::{
-        components::{menu_action_row, popover_card},
-        controls::{
-            active_popover_layer, osd_controls_bar, osd_header_bar, seek_hover_tooltip_layer,
-        },
+        controls::{osd_controls_bar, osd_header_bar, seek_hover_tooltip_layer},
         dialogs::active_modal_layer,
         icons::{Icon, icon},
         start_page::start_page,
-        theme::{ACCENT, BG_CANVAS, TEXT_PRIMARY, c_rgb, c_rgba, drop_shadow, separator_line},
+        theme::{
+            ACCENT, BG_CANVAS, MOTION_FAST, TEXT_PRIMARY, apply_cine_theme_scope, c_rgb, c_rgba,
+        },
     },
 };
 
@@ -63,8 +65,15 @@ pub fn CineApp() -> impl IntoElement {
 /// Core player surface mounted inside the main window (also directly testable headlessly).
 #[component]
 pub fn CinePlayer() -> impl IntoElement {
+    apply_cine_theme_scope();
     let state = CineState::new();
     register_shortcuts(state);
+
+    // Register native desktop application menu (macOS menu bar + desktop accelerators),
+    // reactively updated when locale or playback availability changes.
+    effect(move || {
+        install_application_menu(state);
+    });
 
     // Sync window title reactively with current media title.
     effect(move || {
@@ -169,7 +178,7 @@ pub fn CinePlayer() -> impl IntoElement {
                 if step_y != 0.0 {
                     let delta = if step_y < 0.0 { 5.0 } else { -5.0 };
                     state.send_mpv("seek", json!({ "seconds": delta, "mode": "relative+keyframes" }));
-                    state.send_mpv("show_text", json!({ "text": if delta > 0.0 { "🞂🞂" } else { "🞀🞀" } }));
+                    state.send_mpv("show_text", json!({ "text": if delta > 0.0 { "+5s" } else { "-5s" } }));
                     state.bump_osd();
                 }
             } else if e.modifiers.ctrl {
@@ -185,7 +194,7 @@ pub fn CinePlayer() -> impl IntoElement {
             } else if step_x != 0.0 {
                 let delta = if step_x > 0.0 { 5.0 } else { -5.0 };
                 state.send_mpv("seek", json!({ "seconds": delta, "mode": "relative+keyframes" }));
-                state.send_mpv("show_text", json!({ "text": if delta > 0.0 { "🞂🞂" } else { "🞀🞀" } }));
+                state.send_mpv("show_text", json!({ "text": if delta > 0.0 { "+5s" } else { "-5s" } }));
                 state.bump_osd();
             } else if step_y != 0.0 {
                 state.add_volume(if step_y < 0.0 { 5.0 } else { -5.0 });
@@ -216,13 +225,15 @@ pub fn CinePlayer() -> impl IntoElement {
                     state.handle_mpv_event(ev);
                 }),
         )
-        // Layer 2: Click, double-click fullscreen, long-press 2x speed & context-menu surface over video.
-        // Note: intentionally NOT `window_drag(true)`, because NSH's native drag handler intercepts
-        // double-clicks to maximize the window and secondary clicks to open the WM window menu.
-        .child(
+        // Layer 2: Click, double-click fullscreen, long-press 2x speed & `nsh-longbridge::ContextMenu`
+        // over video. Intentionally NOT `window_drag(true)`, because NSH's native drag handler
+        // intercepts double-clicks to maximize the window and secondary clicks for WM menus.
+        .child(video_context_menu(
+            state,
             view()
-                .absolute()
-                .inset_0()
+                .test_id("cine-video-surface")
+                .w(move || window().width)
+                .h(move || window().height)
                 .on_mouse_enter(move |_: &MouseEvent| {
                     state.osd_hovered.set(false);
                 })
@@ -234,7 +245,6 @@ pub fn CinePlayer() -> impl IntoElement {
                     if e.clicks == 1
                         && !state.idle.get_untracked()
                         && state.active_popover.get_untracked() == ActivePopover::None
-                        && state.context_menu.get_untracked().is_none()
                     {
                         state.begin_speed_hold();
                     }
@@ -257,9 +267,7 @@ pub fn CinePlayer() -> impl IntoElement {
                     if state.end_speed_hold() {
                         return;
                     }
-                    if state.active_popover.get_untracked() != ActivePopover::None
-                        || state.context_menu.get_untracked().is_some()
-                    {
+                    if state.active_popover.get_untracked() != ActivePopover::None {
                         state.close_popups();
                         return;
                     }
@@ -287,26 +295,17 @@ pub fn CinePlayer() -> impl IntoElement {
                         }
                     }
                 })
-                .on_context_menu(move |e: &ContextMenuEvent| {
+                .on_context_menu(move |_: &ContextMenuEvent| {
                     state.active_popover.set(ActivePopover::None);
-                    // Match `window.py:1586`: suppress video context menu on Start Page.
                     if state.idle.get_untracked() {
                         return;
                     }
-                    match state.settings.get_untracked().right_click {
-                        SecondaryClickAction::PlayPause => {
-                            state.toggle_pause();
-                        }
-                        SecondaryClickAction::ContextMenu => {
-                            state.context_menu.set(Some(ContextMenuPos {
-                                x: e.page_position.x.0,
-                                y: e.page_position.y.0,
-                            }));
-                        }
-                        SecondaryClickAction::Bypass => {}
+                    if state.settings.get_untracked().right_click == SecondaryClickAction::PlayPause
+                    {
+                        state.toggle_pause();
                     }
                 }),
-        )
+        ))
         // Layer 3: Audio-only placeholder icon (`window.blp:29-34`: 128px, opacity 0.33)
         .child(when(
             move || !state.idle.get() && state.is_audio_only.get(),
@@ -347,7 +346,10 @@ pub fn CinePlayer() -> impl IntoElement {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(icon(Icon::Spinner, 38.0)),
+                            .child(
+                                nsh_longbridge::spinner()
+                                    .app_class(Some("size-9 text-foreground".into())),
+                            ),
                     )
             },
         ))
@@ -378,21 +380,37 @@ pub fn CinePlayer() -> impl IntoElement {
                     .into_element()
             }
         }))
-        // Layer 7: OSD Top Header, Bottom Controls & Seek-Bar Hover Preview
+        // Layer 7: OSD Top Header, Bottom Controls & Seek-Bar Hover Preview.
+        // Kept mounted while active and faded smoothly on the UI thread instead of tearing down
+        // and recreating the entire OSD subtree on every 2-second auto-hide cycle.
+        .child(
+            view()
+                .absolute()
+                .top(px(0.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .z_index(20)
+                .transition_opacity()
+                .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST })
+                .ease_out()
+                .opacity(move || {
+                    if state.osd_visible.get() || state.idle.get() {
+                        1.0_f32
+                    } else {
+                        0.0_f32
+                    }
+                })
+                .pointer_events(move || {
+                    if state.osd_visible.get() || state.idle.get() {
+                        PointerEvents::Auto
+                    } else {
+                        PointerEvents::None
+                    }
+                })
+                .child(osd_header_bar(state)),
+        )
         .child(when(
-            move || state.osd_visible.get() || state.idle.get(),
-            move || {
-                view()
-                    .absolute()
-                    .top(px(0.0))
-                    .left(px(0.0))
-                    .right(px(0.0))
-                    .z_index(20)
-                    .child(osd_header_bar(state))
-            },
-        ))
-        .child(when(
-            move || !state.idle.get() && state.osd_visible.get(),
+            move || !state.idle.get(),
             move || {
                 view()
                     .absolute()
@@ -400,29 +418,27 @@ pub fn CinePlayer() -> impl IntoElement {
                     .left(px(0.0))
                     .right(px(0.0))
                     .z_index(20)
+                    .transition_opacity()
+                    .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST })
+                    .ease_out()
+                    .opacity(move || {
+                        if state.osd_visible.get() {
+                            1.0_f32
+                        } else {
+                            0.0_f32
+                        }
+                    })
+                    .pointer_events(move || {
+                        if state.osd_visible.get() {
+                            PointerEvents::Auto
+                        } else {
+                            PointerEvents::None
+                        }
+                    })
                     .child(osd_controls_bar(state))
             },
         ))
         .child(seek_hover_tooltip_layer(state))
-        // Layer 8: Popovers (Open menu, Main menu, Volume, Tracks, Chapters, Video Options)
-        .child(active_popover_layer(state))
-        // Layer 9: Right-click Context Menu (clamped inside window bounds)
-        .child(dynamic(move || match state.context_menu.get() {
-            None => view().into_element(),
-            Some(pos) => {
-                let win_w = window().width.0;
-                let win_h = window().height.0;
-                let clamped_x = pos.x.clamp(12.0, (win_w - 240.0).max(12.0));
-                let clamped_y = pos.y.clamp(12.0, (win_h - 330.0).max(12.0));
-                view()
-                    .absolute()
-                    .top(px(clamped_y))
-                    .left(px(clamped_x))
-                    .z_index(50)
-                    .child(context_menu_card(state))
-                    .into_element()
-            }
-        }))
         // Layer 10: Drag & Drop indicator overlay (`window.blp:515-545`, `style.css:275-288`)
         .child(when(
             move || state.drag_hover.get(),
@@ -474,110 +490,163 @@ pub fn CinePlayer() -> impl IntoElement {
         ))
         // Layer 11: Modal Dialogs
         .child(active_modal_layer(state))
-        // Layer 12: Bottom Toast banner (`style.css:30-32`: `margin-bottom: 38px`)
-        .child(dynamic(move || match state.toast_text.get() {
-            None => view().into_element(),
-            Some(msg) => view()
-                .absolute()
-                .bottom(px(44.0))
-                .left(px(0.0))
-                .right(px(0.0))
-                .z_index(90)
-                .pointer_events(PointerEvents::None)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    view()
-                        .px(px(18.0))
-                        .py(px(9.0))
-                        .rounded_full()
-                        .bg(c_rgba(0x19191B, 0.96))
-                        .border_1()
-                        .border_color(c_rgba(0xFFFFFF, 0.12))
-                        .shadow(drop_shadow(c_rgba(0x000000, 0.42), 10.0, 2.0))
-                        .child(
-                            text(msg)
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(c_rgb(TEXT_PRIMARY)),
-                        ),
-                )
-                .into_element(),
-        }))
+        // Layer 12: Global `nsh-longbridge` Toaster (BottomCenter via `CINE_TOKENS`)
+        .child(nsh_longbridge::toaster())
 }
 
-fn context_menu_card(state: CineState) -> View {
+fn video_context_menu(state: CineState, trigger_el: View) -> impl IntoElement {
+    context_menu()
+        .disabled(move || {
+            state.idle.get()
+                || state.settings.get().right_click != SecondaryClickAction::ContextMenu
+        })
+        .content_class(Some(SharedString::from("w-56")))
+        .trigger(trigger_el)
+        .child(
+            dropdown_menu_item()
+                .on_select(move || state.toggle_pause())
+                .child(state.t("Play/Pause"))
+                .child(dropdown_menu_shortcut().child("Space")),
+        )
+        .child(
+            dropdown_menu_item()
+                .disabled(move || !state.can_go_prev())
+                .on_select(move || state.playlist_prev())
+                .child(state.t("Previous")),
+        )
+        .child(
+            dropdown_menu_item()
+                .disabled(move || !state.can_go_next())
+                .on_select(move || state.playlist_next())
+                .child(state.t("Next")),
+        )
+        .child(dropdown_menu_separator())
+        .child(
+            dropdown_menu_item()
+                .on_select(move || state.prompt_open_files(false))
+                .child(state.t("Open Files"))
+                .child(dropdown_menu_shortcut().child("Ctrl+O")),
+        )
+        .child(
+            dropdown_menu_item()
+                .on_select(move || state.prompt_open_folder(false))
+                .child(state.t("Open Folder"))
+                .child(dropdown_menu_shortcut().child("Ctrl+I")),
+        )
+        .child(
+            dropdown_menu_item()
+                .on_select(move || state.open_modal(ActiveModal::OpenUrl { append: false }))
+                .child(state.t("Open URL"))
+                .child(dropdown_menu_shortcut().child("Ctrl+U")),
+        )
+        .child(dropdown_menu_separator())
+        .child(
+            dropdown_menu_item()
+                .on_select(move || state.open_modal(ActiveModal::Preferences))
+                .child(state.t("Preferences"))
+                .child(dropdown_menu_shortcut().child("Ctrl+,")),
+        )
+        .child(
+            dropdown_menu_item()
+                .on_select(move || state.open_modal(ActiveModal::History))
+                .child(state.t("Watch History"))
+                .child(dropdown_menu_shortcut().child("Ctrl+H")),
+        )
+        .child(
+            dropdown_menu_item()
+                .on_select(move || state.toggle_playlist_modal())
+                .child(state.t("Playlist"))
+                .child(dropdown_menu_shortcut().child("Ctrl+P")),
+        )
+}
+
+fn install_application_menu(state: CineState) {
+    let is_idle = state.idle.get();
     let can_prev = state.can_go_prev();
     let can_next = state.can_go_next();
+    let is_mac = os() == Os::MacOs;
 
-    popover_card(228.0)
-        .child(menu_action_row(
-            state.t("Play/Pause"),
-            Some("Space"),
-            false,
-            move || {
-                state.toggle_pause();
-                state.close_popups();
-            },
-        ))
-        .child(
-            menu_action_row(state.t("Previous"), None, false, move || {
-                if state.can_go_prev() {
-                    state.playlist_prev();
-                    state.close_popups();
-                }
-            })
-            .opacity(if can_prev { 1.0_f32 } else { 0.40_f32 }),
-        )
-        .child(
-            menu_action_row(state.t("Next"), None, false, move || {
-                if state.can_go_next() {
-                    state.playlist_next();
-                    state.close_popups();
-                }
-            })
-            .opacity(if can_next { 1.0_f32 } else { 0.40_f32 }),
-        )
-        .child(view().py(px(3.0)).child(separator_line()))
-        .child(menu_action_row(
-            state.t("Open Files"),
-            Some("Ctrl+O"),
-            false,
-            move || state.prompt_open_files(false),
-        ))
-        .child(menu_action_row(
-            state.t("Open Folder"),
-            Some("Ctrl+I"),
-            false,
-            move || state.prompt_open_folder(false),
-        ))
-        .child(menu_action_row(
-            state.t("Open URL"),
-            Some("Ctrl+U"),
-            false,
-            move || state.open_modal(ActiveModal::OpenUrl { append: false }),
-        ))
-        .child(view().py(px(3.0)).child(separator_line()))
-        // Exact order from `window.blp:565-569`: Preferences, Watch History, Playlist
-        .child(menu_action_row(
-            state.t("Preferences"),
-            Some("Ctrl+,"),
-            false,
-            move || state.open_modal(ActiveModal::Preferences),
-        ))
-        .child(menu_action_row(
-            state.t("Watch History"),
-            Some("Ctrl+H"),
-            false,
-            move || state.open_modal(ActiveModal::History),
-        ))
-        .child(menu_action_row(
-            state.t("Playlist"),
-            Some("Ctrl+P"),
-            false,
-            move || state.toggle_playlist_modal(),
-        ))
+    let mut app_items = vec![
+        MenuItem::new(state.t("About Cine NSH"))
+            .on_select(move || state.open_modal(ActiveModal::About)),
+        MenuItem::separator(),
+        MenuItem::new(state.t("Preferences"))
+            .shortcut("mod+,")
+            .on_select(move || state.open_modal(ActiveModal::Preferences)),
+        MenuItem::separator(),
+        MenuItem::role(MenuRole::Hide),
+    ];
+    if is_mac {
+        app_items.push(MenuItem::role(MenuRole::HideOthers));
+        app_items.push(MenuItem::role(MenuRole::ShowAll));
+    }
+    app_items.push(MenuItem::separator());
+    app_items.push(MenuItem::role(MenuRole::Quit));
+
+    let file_menu = MenuItem::submenu(
+        state.t("File"),
+        vec![
+            MenuItem::new(state.t("New Window"))
+                .shortcut("mod+n")
+                .on_select(move || state.spawn_new_window()),
+            MenuItem::separator(),
+            MenuItem::new(state.t("Open Files"))
+                .shortcut("mod+o")
+                .on_select(move || state.prompt_open_files(false)),
+            MenuItem::new(state.t("Open Folder"))
+                .shortcut("mod+i")
+                .on_select(move || state.prompt_open_folder(false)),
+            MenuItem::new(state.t("Open URL"))
+                .shortcut("mod+u")
+                .on_select(move || state.open_modal(ActiveModal::OpenUrl { append: false })),
+            MenuItem::separator(),
+            MenuItem::new(state.t("Watch History"))
+                .shortcut("mod+h")
+                .on_select(move || state.open_modal(ActiveModal::History)),
+            MenuItem::separator(),
+            MenuItem::role(MenuRole::Close),
+        ],
+    );
+
+    let playback_menu = MenuItem::submenu(
+        state.t("Playback"),
+        vec![
+            MenuItem::new(state.t("Play/Pause"))
+                .disabled(is_idle)
+                .on_select(move || state.toggle_pause()),
+            MenuItem::new(state.t("Previous"))
+                .disabled(!can_prev)
+                .on_select(move || state.playlist_prev()),
+            MenuItem::new(state.t("Next"))
+                .disabled(!can_next)
+                .on_select(move || state.playlist_next()),
+            MenuItem::separator(),
+            MenuItem::new(state.t("Playlist"))
+                .shortcut("mod+p")
+                .on_select(move || state.toggle_playlist_modal()),
+            MenuItem::separator(),
+            MenuItem::role(MenuRole::ToggleFullScreen),
+        ],
+    );
+
+    let window_menu = MenuItem::submenu(
+        state.t("Window"),
+        vec![
+            MenuItem::role(MenuRole::Minimize),
+            MenuItem::role(MenuRole::Zoom),
+            MenuItem::separator(),
+            MenuItem::new(state.t("Keyboard Shortcuts"))
+                .shortcut("mod+shift+/")
+                .on_select(move || state.open_modal(ActiveModal::Shortcuts)),
+        ],
+    );
+
+    set_application_menu(Some(vec![
+        MenuItem::submenu(APP_NAME, app_items),
+        file_menu,
+        playback_menu,
+        window_menu,
+    ]));
 }
 
 fn register_shortcuts(state: CineState) {
@@ -654,9 +723,7 @@ fn register_shortcuts(state: CineState) {
         }
         if state.active_modal.get_untracked() != ActiveModal::None {
             state.close_modal();
-        } else if state.active_popover.get_untracked() != ActivePopover::None
-            || state.context_menu.get_untracked().is_some()
-        {
+        } else if state.active_popover.get_untracked() != ActivePopover::None {
             state.close_popups();
         } else {
             state.exit_fullscreen();
@@ -679,19 +746,19 @@ fn register_shortcuts(state: CineState) {
     on_key("p", when_playing(|s| s.toggle_pause()));
     on_key("left", when_playing(|s| {
         s.seek_relative(-5.0);
-        s.send_mpv("show_text", json!({ "text": "🞀🞀" }));
+        s.send_mpv("show_text", json!({ "text": "-5s" }));
     }));
     on_key("right", when_playing(|s| {
         s.seek_relative(5.0);
-        s.send_mpv("show_text", json!({ "text": "🞂🞂" }));
+        s.send_mpv("show_text", json!({ "text": "+5s" }));
     }));
     on_key("j", when_playing(|s| {
         s.seek_relative(-10.0);
-        s.send_mpv("show_text", json!({ "text": "🞀🞀" }));
+        s.send_mpv("show_text", json!({ "text": "-10s" }));
     }));
     on_key("l", when_playing(|s| {
         s.seek_relative(10.0);
-        s.send_mpv("show_text", json!({ "text": "🞂🞂" }));
+        s.send_mpv("show_text", json!({ "text": "+10s" }));
     }));
     on_key("up", when_playing(|s| s.add_volume(5.0)));
     on_key("down", when_playing(|s| s.add_volume(-5.0)));
@@ -726,11 +793,11 @@ fn register_shortcuts(state: CineState) {
     }));
     on_key("ctrl+[", when_playing(|s| {
         s.send_mpv("frame_step", json!({ "dir": -1 }));
-        s.send_mpv("show_text", json!({ "text": "🞀🞀" }));
+        s.send_mpv("show_text", json!({ "text": "-1f" }));
     }));
     on_key("ctrl+]", when_playing(|s| {
         s.send_mpv("frame_step", json!({ "dir": 1 }));
-        s.send_mpv("show_text", json!({ "text": "🞂🞂" }));
+        s.send_mpv("show_text", json!({ "text": "+1f" }));
     }));
     on_key("[", when_playing(|s| {
         let next = (s.speed.get_untracked() / 1.1).max(0.25);

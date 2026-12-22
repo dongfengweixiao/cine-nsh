@@ -1,52 +1,41 @@
-//! Video Options popover aligned pixel-for-pixel with original Cine's `src/options.blp`,
-//! `src/options.py`, and `orig_pop_options.png`.
+//! Video Options popover powered by `nsh-longbridge` `Button`, `Toggle`, and `Select`.
 
 use nsh_core::prelude::*;
+use nsh_longbridge::{
+    ButtonElement, ButtonVariant, SelectItem, SelectValue, Size, button as lb_button,
+    select as lb_select, toggle as lb_toggle,
+};
 
 use crate::{
     config::ASPECT_LABELS,
     state::CineState,
     ui::{
         icons::{Icon, icon},
-        theme::{
-            ACCENT, BG_ELEVATED, TEXT_MUTED, TEXT_PRIMARY, c_rgb, c_rgba, drop_shadow, popover_bg,
-        },
+        theme::{ACCENT, TEXT_MUTED, TEXT_PRIMARY, c_rgb, c_rgba},
     },
 };
 
 pub fn options_panel(state: CineState) -> View {
     view()
-        .w(px(314.0))
-        .h(move || px((window().height.0 - 90.0).clamp(220.0, 492.0)))
+        .w_full()
+        .h(move || px((window().height.0 - 110.0).clamp(220.0, 492.0)))
         .p(px(10.0))
-        .rounded_xl()
-        .bg(popover_bg())
-        .border_1()
-        .border_color(c_rgba(0xFFFFFF, 0.08))
-        .shadow(drop_shadow(c_rgba(0x000000, 0.45), 14.0, 4.0))
         .flex()
         .flex_col()
         .gap(px(5.0))
-        .on_press(move |_: &PressEvent| {
-            state.options_dropdown.set(None);
-        })
-        // Top full-width Reset All button (always full opacity, matching `orig_pop_options.png`)
+        // Top full-width Reset All button
         .child(
-            view()
+            lb_button()
+                .variant(ButtonVariant::Secondary)
+                .size(Size::Sm)
+                .accessibility_label(Some(SharedString::from(state.t("Reset All"))))
                 .w_full()
                 .h(px(30.0))
                 .rounded_lg()
                 .bg(c_rgba(0xFFFFFF, 0.10))
                 .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
                 .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .role(AccessibilityRole::Button)
-                .label(state.t("Reset All"))
-                .on_press(move |_: &PressEvent| {
-                    state.options_dropdown.set(None);
+                .on_press(move |_: &_| {
                     state.reset_all_options();
                 })
                 .child(
@@ -64,30 +53,21 @@ pub fn options_panel(state: CineState) -> View {
                     .flex_col()
                     .gap(px(4.5))
                     .pb(px(2.0))
-                    // Aspect Ratio dropdown
-                    .child(dropdown_row(
+                    // Aspect Ratio select
+                    .child(select_row(
                         state,
-                        "aspect",
                         "Aspect Ratio",
                         "Reset Aspect Ratio",
                         "Select Aspect Ratio",
                         move || state.options.get().aspect_idx != 0,
-                        move || {
-                            let idx = state.options.get().aspect_idx;
-                            if idx == 0 {
-                                state.t("Original")
-                            } else {
-                                ASPECT_LABELS[idx].to_owned()
-                            }
-                        },
                         move || state.options.get().aspect_idx,
+                        move || false,
                         move || state.set_aspect_idx(0),
                         move |idx| state.set_aspect_idx(idx),
                     ))
-                    // Crop dropdown
-                    .child(dropdown_row(
+                    // Crop select
+                    .child(select_row(
                         state,
-                        "crop",
                         "Crop",
                         "Reset Crop",
                         "Select Crop",
@@ -95,17 +75,11 @@ pub fn options_panel(state: CineState) -> View {
                             let o = state.options.get();
                             o.crop_idx != 0 || o.custom_crop
                         },
+                        move || state.options.get().crop_idx,
                         move || {
                             let o = state.options.get();
-                            if o.crop_idx == 0 && o.custom_crop {
-                                state.t("Custom")
-                            } else if o.crop_idx == 0 {
-                                state.t("Original")
-                            } else {
-                                ASPECT_LABELS[o.crop_idx].to_owned()
-                            }
+                            o.crop_idx == 0 && o.custom_crop
                         },
-                        move || state.options.get().crop_idx,
                         move || state.set_crop_idx(0),
                         move |idx| state.set_crop_idx(idx),
                     ))
@@ -306,201 +280,110 @@ fn reset_btn(
     a11y_label: impl Into<String>,
     dirty: impl Fn() -> bool + Copy + 'static,
     on_reset: impl Fn() + 'static,
-) -> View {
-    view()
+) -> ButtonElement {
+    lb_button()
+        .variant(ButtonVariant::Ghost)
+        .icon_only(true)
+        .disabled(move || !dirty())
+        .accessibility_label(Some(SharedString::from(a11y_label.into())))
         .w(px(26.0))
         .h(px(26.0))
         .rounded_lg()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .opacity(move || if dirty() { 1.0_f32 } else { 0.40_f32 })
         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.14)))
-        .role(AccessibilityRole::Button)
-        .label(a11y_label.into())
-        .on_press(move |_: &PressEvent| {
-            if dirty() {
-                on_reset();
-            }
-        })
+        .on_press(move |_: &_| on_reset())
         .child(icon(Icon::Undo, 14.0))
 }
 
-/// Exact `50px` wide button matching `options.py:109-110` so `50 + 8 + 50 = 108px`
-/// aligns seamlessly with the `108px` dropdowns and Rotate/Flip pairs.
+/// Exact `50px` wide button so `50 + 8 + 50 = 108px` aligns seamlessly with the `108px` selects
+/// and Rotate/Flip pairs.
 fn spin_step_btn(
-    glyph: &'static str,
+    which: Icon,
     a11y_label: impl Into<String>,
     on_click: impl Fn() + 'static,
-) -> View {
-    view()
+) -> ButtonElement {
+    lb_button()
+        .variant(ButtonVariant::Secondary)
+        .icon_only(true)
+        .accessibility_label(Some(SharedString::from(a11y_label.into())))
         .w(px(50.0))
         .h(px(27.0))
         .rounded_lg()
         .bg(c_rgba(0xFFFFFF, 0.10))
         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
         .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .role(AccessibilityRole::Button)
-        .label(a11y_label.into())
-        .on_press(move |_: &PressEvent| on_click())
-        .child(
-            text(glyph)
-                .text_size(px(15.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(c_rgb(TEXT_PRIMARY)),
-        )
+        .on_press(move |_: &_| on_click())
+        .child(icon(which, 14.0))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn dropdown_row(
+fn select_row(
     state: CineState,
-    key: &'static str,
     label: &'static str,
     reset_label: &'static str,
     trigger_label: &'static str,
     dirty: impl Fn() -> bool + Copy + 'static,
-    value_text: impl Fn() -> String + 'static,
     selected_idx: impl Fn() -> usize + Copy + 'static,
+    is_custom: impl Fn() -> bool + Copy + 'static,
     on_reset: impl Fn() + 'static,
     on_select: impl Fn(usize) + Copy + 'static,
 ) -> View {
+    let items_fn = move || {
+        ASPECT_LABELS
+            .iter()
+            .enumerate()
+            .map(|(i, preset)| {
+                let title = if i == 0 {
+                    if is_custom() {
+                        state.t("Custom")
+                    } else {
+                        state.t("Original")
+                    }
+                } else {
+                    (*preset).to_owned()
+                };
+                SelectItem::new(i.to_string(), title)
+            })
+            .collect::<Vec<_>>()
+    };
+
     view()
         .w_full()
         .flex()
-        .flex_col()
-        .gap(px(4.0))
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
         .child(
             view()
-                .w_full()
                 .flex()
                 .flex_row()
                 .items_center()
-                .justify_between()
-                .gap(px(8.0))
+                .gap(px(6.0))
+                .child(reset_btn(state.t(reset_label), dirty, on_reset))
                 .child(
-                    view()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(reset_btn(state.t(reset_label), dirty, on_reset))
-                        .child(
-                            text(move || state.t(label))
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(c_rgb(TEXT_PRIMARY)),
-                        ),
-                )
-                .child(
-                    view()
-                        .w(px(108.0))
-                        .h(px(27.0))
-                        .px(px(10.0))
-                        .rounded_lg()
-                        .bg(move || {
-                            if state.options_dropdown.get() == Some(key) {
-                                c_rgba(0xFFFFFF, 0.18)
-                            } else {
-                                c_rgba(0xFFFFFF, 0.10)
-                            }
-                        })
-                        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .cursor_pointer()
-                        .role(AccessibilityRole::Button)
-                        .label(state.t(trigger_label))
-                        .on_press(move |_: &PressEvent| {
-                            state.options_dropdown.update(|cur| {
-                                if *cur == Some(key) {
-                                    *cur = None;
-                                } else {
-                                    *cur = Some(key);
-                                }
-                            });
-                        })
-                        .child(
-                            text(value_text)
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(c_rgb(TEXT_PRIMARY)),
-                        )
-                        .child(icon(Icon::ChevronDown, 13.0).opacity(0.85)),
+                    text(move || state.t(label))
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(c_rgb(TEXT_PRIMARY)),
                 ),
         )
-        .child(when(
-            move || state.options_dropdown.get() == Some(key),
-            move || {
-                let mut grid = view()
-                    .w_full()
-                    .p(px(6.0))
-                    .rounded_lg()
-                    .bg(c_rgb(BG_ELEVATED))
-                    .border_1()
-                    .border_color(c_rgba(0xFFFFFF, 0.10))
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(4.0))
-                    .on_press(|_: &PressEvent| {});
-
-                let cur = selected_idx();
-                let localized_label = state.t(label);
-                for (i, preset) in ASPECT_LABELS.iter().enumerate() {
-                    let is_sel = cur == i;
-                    let preset_text = if i == 0 {
-                        state.t("Original")
-                    } else {
-                        (*preset).to_owned()
-                    };
-                    let a11y = format!("{localized_label}: {preset_text}");
-                    grid = grid.child(
-                        view()
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .rounded_md()
-                            .bg(if is_sel {
-                                c_rgba(0xFFFFFF, 0.22)
-                            } else {
-                                c_rgba(0xFFFFFF, 0.06)
-                            })
-                            .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
-                            .border_1()
-                            .border_color(if is_sel {
-                                c_rgba(0xFFFFFF, 0.35)
-                            } else {
-                                c_rgba(0xFFFFFF, 0.0)
-                            })
-                            .cursor_pointer()
-                            .role(AccessibilityRole::Button)
-                            .label(a11y)
-                            .on_press(move |_: &PressEvent| {
-                                on_select(i);
-                                state.options_dropdown.set(None);
-                            })
-                            .child(
-                                text(preset_text)
-                                    .text_size(px(12.5))
-                                    .font_weight(if is_sel {
-                                        FontWeight::BOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(c_rgb(TEXT_PRIMARY)),
-                            ),
-                    );
-                }
-
-                grid
-            },
-        ))
+        .child(
+            lb_select()
+                .size(Size::Xs)
+                .w(px(108.0))
+                .accessibility_label(Some(SharedString::from(state.t(trigger_label))))
+                .items(items_fn)
+                .value(move || {
+                    SelectValue::Controlled(Some(SharedString::from(selected_idx().to_string())))
+                })
+                .on_change(move |val: &Option<SharedString>| {
+                    if let Some(s) = val
+                        && let Ok(idx) = s.parse::<usize>()
+                    {
+                        on_select(idx);
+                    }
+                }),
+        )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -557,8 +440,8 @@ fn stepper_row(
                                 .text_color(c_rgb(TEXT_PRIMARY)),
                         ),
                 )
-                .child(spin_step_btn("−", state.t(dec_label), on_dec))
-                .child(spin_step_btn("+", state.t(inc_label), on_inc)),
+                .child(spin_step_btn(Icon::Minus, state.t(dec_label), on_dec))
+                .child(spin_step_btn(Icon::Plus, state.t(inc_label), on_inc)),
         )
 }
 
@@ -572,11 +455,11 @@ fn action_pair_row(
     on_reset: impl Fn() + 'static,
     left_icon: Icon,
     left_label: &'static str,
-    left_active: impl Fn() -> bool + 'static,
+    left_active: impl Fn() -> bool + Copy + 'static,
     on_left: impl Fn() + 'static,
     right_icon: Icon,
     right_label: &'static str,
-    right_active: impl Fn() -> bool + 'static,
+    right_active: impl Fn() -> bool + Copy + 'static,
     on_right: impl Fn() + 'static,
 ) -> View {
     view()
@@ -612,7 +495,9 @@ fn action_pair_row(
                 .items_center()
                 .gap(px(8.0))
                 .child(
-                    view()
+                    lb_toggle()
+                        .pressed(left_active)
+                        .accessibility_label(Some(SharedString::from(state.t(left_label))))
                         .w(px(50.0))
                         .h(px(27.0))
                         .rounded_lg()
@@ -625,17 +510,13 @@ fn action_pair_row(
                         })
                         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
                         .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .role(AccessibilityRole::Button)
-                        .label(state.t(left_label))
-                        .on_press(move |_: &PressEvent| on_left())
+                        .on_change(move |_: &bool| on_left())
                         .child(icon(left_icon, 15.0)),
                 )
                 .child(
-                    view()
+                    lb_toggle()
+                        .pressed(right_active)
+                        .accessibility_label(Some(SharedString::from(state.t(right_label))))
                         .w(px(50.0))
                         .h(px(27.0))
                         .rounded_lg()
@@ -648,13 +529,7 @@ fn action_pair_row(
                         })
                         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
                         .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .role(AccessibilityRole::Button)
-                        .label(state.t(right_label))
-                        .on_press(move |_: &PressEvent| on_right())
+                        .on_change(move |_: &bool| on_right())
                         .child(icon(right_icon, 15.0)),
                 ),
         )

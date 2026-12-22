@@ -1,6 +1,10 @@
-# Packages Cine H (io.dongfengweixiao.cine) for Linux, macOS, and Windows.
-# A tag `vX.Y.Z` publishes all packages and sha256sums as a GitHub release;
-# running via workflow_dispatch builds and uploads workflow artifacts without publishing.
+# Packages Cine NSH (io.github.dongfengweixiao.cine_nsh) across all 6 desktop targets:
+#   - Windows (amd64, arm64): portable self-contained .zip archives
+#   - macOS   (arm64, amd64): signed .dmg disk images with bundled libmpv Frameworks
+#   - Linux   (amd64, arm64): self-contained .AppImage and .flatpak bundles
+#
+# Pushing a `v*` tag publishes all packages and sha256sums to a GitHub Release;
+# `workflow_dispatch` builds, verifies, and uploads workflow artifacts without publishing.
 name: Release
 
 on:
@@ -25,19 +29,23 @@ defaults:
 
 jobs:
   package:
-    name: package (${{ matrix.target }})
+    name: package (${{ matrix.target }}-${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: linux, os: ubuntu-24.04, asset: cine-h-linux-x86_64.tar.gz, arch: x86_64, ext: tar.gz }
-          - { target: macos, os: macos-15, asset: cine-h-macos-arm64.zip, arch: arm64, ext: zip }
-          - { target: windows, os: windows-latest, asset: cine-h-windows-x86_64.zip, arch: x86_64, ext: zip }
+          - { target: linux,   arch: amd64, os: ubuntu-24.04,     rust_target: x86_64-unknown-linux-gnu,  lipo_arch: "" }
+          - { target: linux,   arch: arm64, os: ubuntu-24.04-arm, rust_target: aarch64-unknown-linux-gnu, lipo_arch: "" }
+          - { target: macos,   arch: arm64, os: macos-15,         rust_target: aarch64-apple-darwin,      lipo_arch: arm64 }
+          - { target: macos,   arch: amd64, os: macos-15,         rust_target: x86_64-apple-darwin,       lipo_arch: x86_64 }
+          - { target: windows, arch: amd64, os: windows-latest,   rust_target: x86_64-pc-windows-msvc,    lipo_arch: "" }
+          - { target: windows, arch: arm64, os: windows-11-arm,   rust_target: aarch64-pc-windows-msvc,   lipo_arch: "" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Resolve release version
+        shell: bash
         run: |
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
@@ -45,87 +53,97 @@ jobs:
             VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
           fi
           echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "Packaging Cine H version $VERSION"
+          echo "Packaging Cine NSH version $VERSION (${{ matrix.target }}-${{ matrix.arch }})"
 
-      - name: Install Linux system libraries (GTK 4, libmpv, OpenGL/EGL)
-        if: runner.os == 'Linux'
+      - name: Install Linux system libraries and packaging tools
+        if: matrix.target == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libmpv-dev libegl-dev libgl-dev pkg-config
+          sudo apt-get install -y \
+            libgtk-4-dev libmpv-dev libegl-dev libgl-dev pkg-config \
+            binutils curl file patchelf flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          FLATPAK_ARCH="$(if [ "${{ matrix.arch }}" = "arm64" ]; then echo aarch64; else echo x86_64; fi)"
+          flatpak install --user -y --noninteractive flathub \
+            "org.gnome.Platform/${FLATPAK_ARCH}/48" \
+            "org.gnome.Sdk/${FLATPAK_ARCH}/48"
 
-      - name: Install macOS system libraries and bundling tools
-        if: runner.os == 'macOS'
-        run: |
-          brew install mpv pkg-config dylibbundler librsvg
-          MPV_PREFIX="$(brew --prefix mpv)"
-          echo "MPV_LIB_DIR=${MPV_PREFIX}/lib" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=${MPV_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+      - name: Install macOS prebuilt libmpv SDK
+        if: matrix.target == 'macos'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-macos-mpv.sh ${{ matrix.arch }}
 
       - name: Install Windows libmpv SDK
-        if: runner.os == 'Windows'
+        if: matrix.target == 'windows'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File .github/scripts/setup-windows-mpv.ps1
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File .github/scripts/setup-windows-mpv.ps1 -Arch ${{ matrix.arch }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.target }}
+          key: release-${{ matrix.target }}-${{ matrix.arch }}
 
       - name: Build release binary
-        run: cargo build --release --bin cine-h
-
-      - name: Package Linux archive
-        if: matrix.target == 'linux'
-        env:
-          ASSET: ${{ matrix.asset }}
         run: |
-          stage="$RUNNER_TEMP/stage/cine-h"
-          mkdir -p "$stage" dist
-          cp target/release/cine-h "$stage/cine-h"
-          strip "$stage/cine-h" || true
-          chmod +x "$stage/cine-h"
-          cp assets/icons/apps/io.dongfengweixiao.cine.svg "$stage/io.dongfengweixiao.cine.svg"
-          cp README.md "$stage/README.md"
-          [ -f LICENSE ] && cp LICENSE "$stage/LICENSE" || true
-          cat > "$stage/io.dongfengweixiao.cine.desktop" << 'EOF'
-          [Desktop Entry]
-          Type=Application
-          Name=Cine H
-          Comment=Clean video player built with NSH and libmpv
-          Exec=cine-h %U
-          Icon=io.dongfengweixiao.cine
-          Terminal=false
-          Categories=AudioVideo;Video;Player;
-          MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;audio/mpeg;audio/flac;audio/ogg;audio/mp4;
-          StartupWMClass=io.dongfengweixiao.cine
-          EOF
-          tar -C "$RUNNER_TEMP/stage" -czf "dist/$ASSET" cine-h
-          cp "dist/$ASSET" "dist/cine-h-${APP_VERSION}-linux-x86_64.tar.gz"
+          if [ "${{ matrix.target }}" = "macos" ]; then
+            export RUSTFLAGS="-C link-arg=-Wl,-rpath,@executable_path/../Frameworks"
+          fi
+          cargo build --release --target ${{ matrix.rust_target }} --bin cine-nsh
+
+      - name: Package Linux AppImage and Flatpak
+        if: matrix.target == 'linux'
+        run: |
+          mkdir -p dist
+          BIN="target/${{ matrix.rust_target }}/release/cine-nsh"
+          ARCH="${{ matrix.arch }}"
+
+          # 1. AppImage
+          APPIMAGE_BASE="cine-nsh-linux-${ARCH}.AppImage"
+          bash packaging/linux/build-appimage.sh "$BIN" "$ARCH" "dist/${APPIMAGE_BASE}"
+          cp "dist/${APPIMAGE_BASE}" "dist/cine-nsh-${APP_VERSION}-linux-${ARCH}.AppImage"
+
+          # 2. Single-file Flatpak bundle
+          FLATPAK_BASE="cine-nsh-linux-${ARCH}.flatpak"
+          bash packaging/linux/build-flatpak.sh "$BIN" "$ARCH" "dist/${FLATPAK_BASE}"
+          cp "dist/${FLATPAK_BASE}" "dist/cine-nsh-${APP_VERSION}-linux-${ARCH}.flatpak"
+
           ls -lh dist
 
-      - name: Package macOS app bundle
+      - name: Package macOS app bundle and DMG
         if: matrix.target == 'macos'
-        env:
-          ASSET: ${{ matrix.asset }}
         run: |
-          app="$RUNNER_TEMP/stage/Cine H.app"
-          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks" dist
-          cp target/release/cine-h "$app/Contents/MacOS/cine-h"
-          chmod +x "$app/Contents/MacOS/cine-h"
-          cp assets/icons/apps/io.dongfengweixiao.cine.svg "$app/Contents/Resources/io.dongfengweixiao.cine.svg"
+          ARCH="${{ matrix.arch }}"
+          LIPO_ARCH="${{ matrix.lipo_arch }}"
+          BIN="target/${{ matrix.rust_target }}/release/cine-nsh"
+          DMG_BASE="cine-nsh-macos-${ARCH}.dmg"
 
-          # Generate macOS .icns icon from the SVG source.
+          dmg_stage="$RUNNER_TEMP/dmg-stage"
+          app="$dmg_stage/Cine NSH.app"
+          rm -rf "$dmg_stage"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks" dist
+
+          cp "$BIN" "$app/Contents/MacOS/cine-nsh"
+          chmod +x "$app/Contents/MacOS/cine-nsh"
+          cp assets/icons/apps/io.github.dongfengweixiao.cine_nsh.svg \
+            "$app/Contents/Resources/io.github.dongfengweixiao.cine_nsh.svg"
+
+          # Generate macOS .icns icon from the 1024px PNG source using native sips + iconutil (zero Homebrew deps).
           iconset="$RUNNER_TEMP/AppIcon.iconset"
+          rm -rf "$iconset"
           mkdir -p "$iconset"
+          ICON_PNG="assets/icons/apps/io.github.dongfengweixiao.cine_nsh.png"
           for sz in 16 32 128 256 512; do
-            rsvg-convert -w "$sz" -h "$sz" assets/icons/apps/io.dongfengweixiao.cine.svg -o "$iconset/icon_${sz}x${sz}.png"
+            sips -z "$sz" "$sz" "$ICON_PNG" --out "$iconset/icon_${sz}x${sz}.png" >/dev/null
             sz2=$((sz * 2))
-            rsvg-convert -w "$sz2" -h "$sz2" assets/icons/apps/io.dongfengweixiao.cine.svg -o "$iconset/icon_${sz}x${sz}@2x.png"
+            sips -z "$sz2" "$sz2" "$ICON_PNG" --out "$iconset/icon_${sz}x${sz}@2x.png" >/dev/null
           done
           iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
@@ -135,17 +153,17 @@ jobs:
           <plist version="1.0">
           <dict>
             <key>CFBundleName</key>
-            <string>Cine H</string>
+            <string>Cine NSH</string>
             <key>CFBundleDisplayName</key>
-            <string>Cine H</string>
+            <string>Cine NSH</string>
             <key>CFBundleIdentifier</key>
-            <string>io.dongfengweixiao.cine</string>
+            <string>io.github.dongfengweixiao.cine_nsh</string>
             <key>CFBundleVersion</key>
             <string>${GITHUB_RUN_NUMBER}</string>
             <key>CFBundleShortVersionString</key>
             <string>${APP_VERSION}</string>
             <key>CFBundleExecutable</key>
-            <string>cine-h</string>
+            <string>cine-nsh</string>
             <key>CFBundleIconFile</key>
             <string>AppIcon</string>
             <key>CFBundlePackageType</key>
@@ -154,57 +172,104 @@ jobs:
             <string>13.0</string>
             <key>NSHighResolutionCapable</key>
             <true/>
+            <key>CFBundleDocumentTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleTypeName</key>
+                <string>Video &amp; Audio Media</string>
+                <key>CFBundleTypeRole</key>
+                <string>Viewer</string>
+                <key>LSHandlerRank</key>
+                <string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                  <string>public.movie</string>
+                  <string>public.audio</string>
+                </array>
+              </dict>
+            </array>
           </dict>
           </plist>
           EOF
 
-          # Bundle libmpv and its non-system Homebrew dependencies inside Contents/Frameworks.
-          dylibbundler -od -b \
-            -x "$app/Contents/MacOS/cine-h" \
-            -d "$app/Contents/Frameworks" \
-            -p "@executable_path/../Frameworks/" \
-            -s "$(brew --prefix)/lib"
+          # Bundle prebuilt @rpath-relocated libmpv and codec dylibs into Contents/Frameworks.
+          cp -a "$MPV_LIB_DIR/"*.dylib "$app/Contents/Frameworks/"
+
+          # Verify ZERO external non-system dylib references remain in the binary or bundled frameworks.
+          BAD_REFS="$(
+            for bin in "$app/Contents/MacOS/cine-nsh" "$app/Contents/Frameworks/"*.dylib; do
+              [ -L "$bin" ] && continue
+              otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/|@rpath/|@loader_path/|@executable_path/)' || true
+            done
+          )"
+          if [ -n "$BAD_REFS" ]; then
+            echo "ERROR: Found non-relocated external dylib references:" >&2
+            echo "$BAD_REFS" >&2
+            exit 1
+          fi
 
           # Ad-hoc sign bundled frameworks and app bundle so macOS verifies integrity.
           codesign --force --deep --sign - "$app"
 
-          ditto -c -k --keepParent "$app" "dist/$ASSET"
-          cp "dist/$ASSET" "dist/cine-h-${APP_VERSION}-macos-arm64.zip"
-          ls -lh dist
-
-      - name: Verify the macOS package
-        if: matrix.target == 'macos'
-        env:
-          ASSET: ${{ matrix.asset }}
-        run: |
-          app="$RUNNER_TEMP/verify/Cine H.app"
-          ditto -x -k "dist/$ASSET" "$RUNNER_TEMP/verify"
-          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-          lipo "$app/Contents/MacOS/$executable" -verify_arch arm64
+          # Verify app binary architecture and bundle signature before building the DMG.
+          lipo "$app/Contents/MacOS/cine-nsh" -verify_arch "$LIPO_ARCH"
           codesign --verify --deep --strict "$app"
 
-      - name: Package Windows archive
+          # Create drag-to-Applications compressed DMG disk image.
+          ln -s /Applications "$dmg_stage/Applications"
+          hdiutil create \
+            -volname "Cine NSH" \
+            -srcfolder "$dmg_stage" \
+            -ov \
+            -format UDZO \
+            "dist/${DMG_BASE}"
+          hdiutil verify "dist/${DMG_BASE}"
+
+          cp "dist/${DMG_BASE}" "dist/cine-nsh-${APP_VERSION}-macos-${ARCH}.dmg"
+          ls -lh dist
+
+      - name: Package Windows portable archive
         if: matrix.target == 'windows'
         shell: pwsh
-        env:
-          ASSET: ${{ matrix.asset }}
         run: |
-          $stage = Join-Path $env:RUNNER_TEMP "stage\Cine H"
+          $arch = "${{ matrix.arch }}"
+          $rustTarget = "${{ matrix.rust_target }}"
+          $zipBase = "cine-nsh-windows-$arch.zip"
+          $stage = Join-Path $env:RUNNER_TEMP "stage\Cine NSH"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Force -Path $stage, "dist" | Out-Null
-          Copy-Item "target\release\cine-h.exe" (Join-Path $stage "cine-h.exe") -Force
-          $dllName = if ($env:MPV_DLL_NAME) { $env:MPV_DLL_NAME } else { "libmpv-2.dll" }
-          Copy-Item (Join-Path $env:MPV_LIB_DIR $dllName) (Join-Path $stage $dllName) -Force
-          Copy-Item "assets\icons\apps\io.dongfengweixiao.cine.svg" (Join-Path $stage "io.dongfengweixiao.cine.svg") -Force
+
+          $exePath = "target\$rustTarget\release\cine-nsh.exe"
+          Copy-Item $exePath (Join-Path $stage "cine-nsh.exe") -Force
+
+          # Bundle libmpv-2.dll and any companion runtime DLLs so unzipping is ready to run.
+          Get-ChildItem -Path $env:MPV_LIB_DIR -Filter "*.dll" | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path $stage $_.Name) -Force
+          }
+          Copy-Item "assets\icons\apps\io.github.dongfengweixiao.cine_nsh.svg" `
+            (Join-Path $stage "io.github.dongfengweixiao.cine_nsh.svg") -Force
           Copy-Item "README.md" (Join-Path $stage "README.md") -Force
           if (Test-Path "LICENSE") { Copy-Item "LICENSE" (Join-Path $stage "LICENSE") -Force }
-          $outZip = Join-Path "dist" $env:ASSET
+
+          # Verify PE machine architecture of cine-nsh.exe and libmpv-2.dll.
+          $expectedMachine = if ($arch -eq "arm64") { 0xAA64 } else { 0x8664 }
+          foreach ($peFile in @((Join-Path $stage "cine-nsh.exe"), (Join-Path $stage $env:MPV_DLL_NAME))) {
+            $bytes = [System.IO.File]::ReadAllBytes($peFile)
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+            $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+            if ($machine -ne $expectedMachine) {
+              throw ("PE machine mismatch for {0}: expected 0x{1:X4}, got 0x{2:X4}" -f $peFile, $expectedMachine, $machine)
+            }
+          }
+
+          $outZip = Join-Path "dist" $zipBase
           Compress-Archive -Path $stage -DestinationPath $outZip -Force
-          Copy-Item $outZip (Join-Path "dist" "cine-h-$($env:APP_VERSION)-windows-x86_64.zip") -Force
+          Copy-Item $outZip (Join-Path "dist" "cine-nsh-$($env:APP_VERSION)-windows-$arch.zip") -Force
           Get-ChildItem "dist"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
+          name: dist-${{ matrix.target }}-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
 
@@ -231,5 +296,5 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" * --clobber
           else
-            gh release create "$GITHUB_REF_NAME" * --verify-tag --generate-notes --title "Cine H $GITHUB_REF_NAME"
+            gh release create "$GITHUB_REF_NAME" * --verify-tag --generate-notes --title "Cine NSH $GITHUB_REF_NAME"
           fi

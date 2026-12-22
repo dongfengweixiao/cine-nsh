@@ -16,11 +16,7 @@ use crate::{
 };
 
 fn render_chord_badges(chords: &'static [&'static [&'static str]]) -> View {
-    let mut outer = view()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0));
+    let mut outer = view().flex().flex_row().items_center().gap(px(6.0));
     for (ci, chord) in chords.iter().enumerate() {
         if ci > 0 {
             outer = outer.child(
@@ -29,23 +25,9 @@ fn render_chord_badges(chords: &'static [&'static [&'static str]]) -> View {
                     .text_color(c_rgb(TEXT_MUTED)),
             );
         }
-        let mut group = view().flex().flex_row().items_center().gap(px(3.0));
+        let mut group = nsh_longbridge::kbd_group();
         for key in *chord {
-            group = group.child(
-                view()
-                    .px(px(7.0))
-                    .py(px(3.0))
-                    .rounded_md()
-                    .bg(c_rgba(0xFFFFFF, 0.10))
-                    .border_1()
-                    .border_color(c_rgba(0xFFFFFF, 0.12))
-                    .child(
-                        text(*key)
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c_rgb(TEXT_PRIMARY)),
-                    ),
-            );
+            group = group.child(nsh_longbridge::kbd().child(*key));
         }
         outer = outer.child(group);
     }

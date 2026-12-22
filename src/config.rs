@@ -14,8 +14,8 @@ use std::{
 use chrono::{Local, TimeZone};
 use serde::{Deserialize, Serialize};
 
-pub const APP_NAME: &str = "Cine H";
-pub const APP_ID: &str = "io.dongfengweixiao.cine";
+pub const APP_NAME: &str = "Cine NSH";
+pub const APP_ID: &str = "io.github.dongfengweixiao.cine_nsh";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub const FLIP_H_SHADER: &str = include_str!("../assets/shaders/flip-h.glsl");
@@ -142,7 +142,7 @@ impl SecondaryClickAction {
     }
 }
 
-/// Application preferences for Cine H (`io.dongfengweixiao.cine`).
+/// Application preferences for Cine NSH (`io.github.dongfengweixiao.cine_nsh`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CineSettings {
@@ -212,13 +212,27 @@ pub struct CinePaths {
 
 impl CinePaths {
     pub fn resolve() -> Self {
-        let base_config = dirs::config_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
-        let config_dir = base_config.join("cine");
+        let config_dir = std::env::var_os("CINE_CONFIG_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                dirs::config_dir()
+                    .unwrap_or_else(|| PathBuf::from("/tmp"))
+                    .join("cine")
+            });
+        Self::from_config_dir(config_dir)
+    }
+
+    pub fn from_config_dir(config_dir: PathBuf) -> Self {
         let playlist_dir = config_dir.join("last-playlist");
         let shaders_dir = config_dir.join("shaders");
-        let screenshot_dir = dirs::picture_dir()
-            .unwrap_or_else(|| config_dir.clone())
-            .join("Cine H Screenshots");
+        let screenshot_dir = if std::env::var_os("CINE_CONFIG_DIR").is_some() {
+            config_dir.join("screenshots")
+        } else {
+            dirs::picture_dir()
+                .unwrap_or_else(|| config_dir.clone())
+                .join("Cine NSH Screenshots")
+        };
 
         let _ = fs::create_dir_all(&config_dir);
         let _ = fs::create_dir_all(&playlist_dir);
@@ -257,11 +271,50 @@ impl CinePaths {
             }
         }
 
-        let _ = fs::write(&paths.flip_h_shader, FLIP_H_SHADER);
-        let _ = fs::write(&paths.flip_v_shader, FLIP_V_SHADER);
+        let _ = atomic_write(&paths.flip_h_shader, FLIP_H_SHADER.as_bytes());
+        let _ = atomic_write(&paths.flip_v_shader, FLIP_V_SHADER.as_bytes());
 
         paths
     }
+}
+
+/// Atomically writes `data` to `dest` via a sibling temporary file + `sync_all` + `rename`,
+/// preventing partial or corrupted writes on crash or power loss.
+pub fn atomic_write(dest: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = dest.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let file_name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("tmp");
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_path = dest.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&tmp_path)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+
+    if let Err(e) = fs::rename(&tmp_path, dest) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
 }
 
 impl CineSettings {
@@ -273,8 +326,10 @@ impl CineSettings {
     }
 
     pub fn save(&self, paths: &CinePaths) {
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = fs::write(&paths.settings_file, json);
+        if let Ok(json) = serde_json::to_string_pretty(self)
+            && let Err(e) = atomic_write(&paths.settings_file, json.as_bytes())
+        {
+            log::warn!("Failed to persist settings.json: {e}");
         }
     }
 }
@@ -338,7 +393,7 @@ pub fn load_watch_history(path: &Path, lang: &str) -> Vec<HistoryDayGroup> {
                 compacted.push('\n');
             }
         }
-        let _ = fs::write(path, compacted);
+        let _ = atomic_write(path, compacted.as_bytes());
     }
 
     let mut groups: HashMap<String, (String, Vec<WatchHistoryEntry>)> = HashMap::new();
@@ -605,26 +660,24 @@ pub fn remove_watch_history_entry(path: &Path, target_path: &str, target_time: i
     } else {
         format!("{}\n", kept.join("\n"))
     };
-    fs::write(path, out).is_ok()
+    atomic_write(path, out.as_bytes()).is_ok()
 }
 
 pub fn clear_watch_history(path: &Path) -> bool {
-    fs::write(path, "").is_ok()
+    atomic_write(path, b"").is_ok()
 }
 
 /// Writes an M3U8 playlist file compatible with `src/save_session.py` and `src/playlist.py`.
 pub fn write_m3u8_playlist(dest: &Path, items: &[(String, Option<String>)]) -> std::io::Result<()> {
-    let mut file = fs::File::create(dest)?;
-    if items.is_empty() {
-        return Ok(());
+    let mut buf = String::new();
+    if !items.is_empty() {
+        buf.push_str("#EXTM3U\n");
+        for (item_path, title) in items {
+            let display = display_title_for_path(item_path, title.as_deref());
+            buf.push_str(&format!("#EXTINF:-1,{display}\n{item_path}\n"));
+        }
     }
-    writeln!(file, "#EXTM3U")?;
-    for (item_path, title) in items {
-        let display = display_title_for_path(item_path, title.as_deref());
-        writeln!(file, "#EXTINF:-1,{display}")?;
-        writeln!(file, "{item_path}")?;
-    }
-    Ok(())
+    atomic_write(dest, buf.as_bytes())
 }
 
 pub fn is_local_path(path: &str) -> bool {
@@ -1027,5 +1080,25 @@ mod tests {
         // ISO 639 language lookup treats "und" as None.
         assert!(resolve_lang_name(Some("und")).is_none());
         assert!(resolve_lang_name(Some("eng")).is_some());
+    }
+
+    #[test]
+    fn atomic_write_creates_and_replaces_without_leaving_temp_files() {
+        let dir = std::env::temp_dir().join(format!("cine-atomic-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let target = dir.join("settings.json");
+
+        atomic_write(&target, br#"{"volume":80}"#).expect("initial atomic write");
+        assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"volume":80}"#);
+
+        atomic_write(&target, br#"{"volume":100}"#).expect("overwrite atomic write");
+        assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"volume":100}"#);
+
+        let entries: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(entries.len(), 1, "no temporary files should remain");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

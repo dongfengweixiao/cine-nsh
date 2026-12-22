@@ -72,20 +72,20 @@ pub fn start_page(state: CineState) -> View {
                             .flex_1(),
                         )
                         .child(
-                            view()
+                            nsh_longbridge::button()
+                                .variant(nsh_longbridge::ButtonVariant::Default)
+                                .icon_only(true)
+                                .accessibility_label(Some(SharedString::from(
+                                    state.t("Watch History"),
+                                )))
                                 .w(px(44.0))
                                 .h(px(44.0))
                                 .rounded_full()
                                 .bg(c_rgb(CINE_LIGHT_PILL))
                                 .hover(|s| s.bg(c_rgb(CINE_LIGHT_PILL_HOVER)))
                                 .active(|s| s.bg(c_rgb(0xCCCCCC)))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .role(AccessibilityRole::Button)
-                                .label(state.t("Watch History"))
-                                .on_press(move |_: &PressEvent| {
+                                .tooltip(nsh_longbridge::tooltip().child(state.t("Watch History")))
+                                .on_press(move |_: &_| {
                                     state.open_modal(ActiveModal::History);
                                 })
                                 .child(icon_colored(Icon::History, 18.0, "#000000")),

@@ -10,8 +10,14 @@ use crate::{
     state::{ActiveModal, ActivePopover, CineState},
     ui::{
         components::{osd_icon_button, osd_toggle_button},
-        icons::{Icon, icon, icon_colored},
-        theme::{ACCENT_STANDALONE, TEXT_PRIMARY, c_rgb, c_rgba, drop_shadow, popover_bg},
+        controls::popovers::{
+            chapters_menu_dropdown, options_popover_anchor, tracks_menu_dropdown,
+            volume_popover_anchor,
+        },
+        icons::{Icon, icon, icon_reactive, icon_reactive_tinted},
+        theme::{
+            ACCENT_STANDALONE, TEXT_PRIMARY, c_rgb, c_rgba, drop_shadow, popover_bg,
+        },
     },
 };
 
@@ -82,7 +88,7 @@ pub fn osd_controls_bar(state: CineState) -> View {
                 let mut all_buttons = left_buttons;
                 all_buttons.extend(right_buttons);
                 let row_sizes = compute_wrapped_control_row_sizes(all_buttons.len(), avail_w);
-                let mut rows: Vec<Vec<View>> = Vec::with_capacity(row_sizes.len());
+                let mut rows: Vec<Vec<AnyElement>> = Vec::with_capacity(row_sizes.len());
                 let mut iter = all_buttons.into_iter();
                 for sz in row_sizes {
                     rows.push(iter.by_ref().take(sz).collect());
@@ -131,6 +137,11 @@ pub fn osd_controls_bar(state: CineState) -> View {
                         .h(px(28.0))
                         .flex()
                         .items_center()
+                        .on_layout(move |bounds: &Bounds<Points>| {
+                            if bounds.size.width.0 > 20.0 {
+                                state.seek_bar_width.set(bounds.size.width.0);
+                            }
+                        })
                         .on_mouse_enter(move |_: &MouseEvent| {
                             let sref = seek_ref;
                             spawn(async move {
@@ -221,15 +232,17 @@ pub fn osd_controls_bar(state: CineState) -> View {
                 )
                 // Elapsed / Remaining toggle button
                 .child(
-                    view()
+                    nsh_longbridge::button()
+                        .variant(nsh_longbridge::ButtonVariant::Ghost)
+                        .accessibility_label(Some(SharedString::from(
+                            state.t("Toggle Elapsed/Remaining"),
+                        )))
                         .px(px(6.0))
                         .py(px(4.0))
+                        .h(px(28.0))
                         .rounded_full()
                         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.16)))
-                        .cursor_pointer()
-                        .role(AccessibilityRole::Button)
-                        .label(state.t("Toggle Elapsed/Remaining"))
-                        .on_press(move |_: &PressEvent| state.toggle_elapsed_remaining())
+                        .on_press(move |_: &_| state.toggle_elapsed_remaining())
                         .child(
                             text(move || {
                                 let pos = state.time_pos.get();
@@ -283,33 +296,13 @@ fn build_left_control_buttons(
     state: CineState,
     show_video: bool,
     show_chapters: bool,
-) -> Vec<View> {
-    let mut buttons = vec![
-        osd_icon_button(icon(Icon::Prev, 16.0), state.t("Previous"), false, move || {
-            state.playlist_prev();
-        })
-        .opacity(move || if state.can_go_prev() { 1.0_f32 } else { 0.42_f32 }),
-        osd_icon_button(
-            dynamic(move || {
-                if state.paused.get() || state.eof.get() {
-                    icon(Icon::Play, 17.0)
-                } else {
-                    icon(Icon::Pause, 17.0)
-                }
-            }),
-            state.t("Play/Pause"),
-            false,
-            move || state.toggle_pause(),
-        ),
-        osd_icon_button(icon(Icon::Next, 16.0), state.t("Next"), false, move || {
-            state.playlist_next();
-        })
-        .opacity(move || if state.can_go_next() { 1.0_f32 } else { 0.42_f32 }),
-        osd_icon_button(
-            dynamic(move || {
+) -> Vec<AnyElement> {
+    let volume_btn = osd_icon_button(
+        icon_reactive_tinted(
+            move || {
                 let muted = state.muted.get();
                 let vol = state.volume.get();
-                let ic = if muted || vol <= 0.1 {
+                if muted || vol <= 0.1 {
                     Icon::VolMute
                 } else if vol < 33.0 {
                     Icon::VolLow
@@ -319,124 +312,195 @@ fn build_left_control_buttons(
                     Icon::VolMax
                 } else {
                     Icon::VolOver
-                };
-                icon(ic, 17.0)
-            }),
-            state.t("Volume"),
-            move || state.active_popover.get() == ActivePopover::Volume,
-            move || state.toggle_popover(ActivePopover::Volume),
-        )
-        .on_mouse_up(move |e: &MouseEvent| {
-            if e.button == Some(MouseButton::Middle) {
-                state.toggle_mute();
-            }
-        }),
-        osd_icon_button(
-            dynamic(move || {
+                }
+            },
+            17.0,
+            move || {
+                if !state.muted.get() && state.volume.get() > 100.5 {
+                    c_rgb(ACCENT_STANDALONE)
+                } else {
+                    c_rgb(TEXT_PRIMARY)
+                }
+            },
+        ),
+        state.t("Volume"),
+        move || state.active_popover.get() == ActivePopover::Volume,
+        || {},
+    )
+    .on_mouse_up(move |e: &MouseEvent| {
+        if e.button == Some(MouseButton::Middle) {
+            state.toggle_mute();
+        }
+    });
+
+    let subs_btn = osd_icon_button(
+        icon_reactive(
+            move || {
                 let sid = state.selected_sid.get();
                 let off = !state.sub_visible.get() || sid == "no" || sid == "0";
-                icon(if off { Icon::SubsOff } else { Icon::Subs }, 17.0)
-            }),
-            state.t("Subtitles"),
-            move || state.active_popover.get() == ActivePopover::Subtitles,
-            move || state.toggle_popover(ActivePopover::Subtitles),
+                if off { Icon::SubsOff } else { Icon::Subs }
+            },
+            17.0,
         ),
-        osd_icon_button(
-            dynamic(move || {
+        state.t("Subtitles"),
+        move || state.active_popover.get() == ActivePopover::Subtitles,
+        || {},
+    );
+
+    let audio_btn = osd_icon_button(
+        icon_reactive(
+            move || {
                 let aid = state.selected_aid.get();
                 let off = aid == "no" || aid == "0";
-                icon(if off { Icon::AudioOff } else { Icon::Audio }, 17.0)
-            }),
-            state.t("Audio"),
-            move || state.active_popover.get() == ActivePopover::AudioTracks,
-            move || state.toggle_popover(ActivePopover::AudioTracks),
+                if off { Icon::AudioOff } else { Icon::Audio }
+            },
+            17.0,
         ),
+        state.t("Audio"),
+        move || state.active_popover.get() == ActivePopover::AudioTracks,
+        || {},
+    );
+
+    let mut buttons: Vec<AnyElement> = vec![
+        osd_icon_button(icon(Icon::Prev, 16.0), state.t("Previous"), false, move || {
+            state.playlist_prev();
+        })
+        .disabled(move || !state.can_go_prev())
+        .into_element(),
+        osd_icon_button(
+            icon_reactive(
+                move || {
+                    if state.paused.get() || state.eof.get() {
+                        Icon::Play
+                    } else {
+                        Icon::Pause
+                    }
+                },
+                17.0,
+            ),
+            state.t("Play/Pause"),
+            false,
+            move || state.toggle_pause(),
+        )
+        .into_element(),
+        osd_icon_button(icon(Icon::Next, 16.0), state.t("Next"), false, move || {
+            state.playlist_next();
+        })
+        .disabled(move || !state.can_go_next())
+        .into_element(),
+        volume_popover_anchor(state, volume_btn).into_element(),
+        tracks_menu_dropdown(state, "sub", ActivePopover::Subtitles, subs_btn).into_element(),
+        tracks_menu_dropdown(state, "audio", ActivePopover::AudioTracks, audio_btn).into_element(),
     ];
 
     if show_video {
-        buttons.push(osd_icon_button(
+        let video_btn = osd_icon_button(
             icon(Icon::Video, 17.0),
             state.t("Video"),
             move || state.active_popover.get() == ActivePopover::VideoTracks,
-            move || state.toggle_popover(ActivePopover::VideoTracks),
-        ));
+            || {},
+        );
+        buttons.push(
+            tracks_menu_dropdown(state, "video", ActivePopover::VideoTracks, video_btn)
+                .into_element(),
+        );
     }
     if show_chapters {
-        buttons.push(osd_icon_button(
+        let ch_btn = osd_icon_button(
             icon(Icon::Chapters, 17.0),
             state.t("Chapters"),
             move || state.active_popover.get() == ActivePopover::Chapters,
-            move || state.toggle_popover(ActivePopover::Chapters),
-        ));
+            || {},
+        );
+        buttons.push(chapters_menu_dropdown(state, ch_btn).into_element());
     }
     buttons
 }
 
-fn build_right_control_buttons(state: CineState, show_shuffle: bool) -> Vec<View> {
-    let mut buttons = Vec::with_capacity(6);
+fn build_right_control_buttons(state: CineState, show_shuffle: bool) -> Vec<AnyElement> {
+    let mut buttons: Vec<AnyElement> = Vec::with_capacity(6);
     if show_shuffle {
-        buttons.push(osd_toggle_button(
-            icon(Icon::Shuffle, 16.0),
-            state.t("Shuffle Playlist"),
-            move || state.shuffle.get(),
-            false,
-            move || state.toggle_shuffle(),
-        ));
+        buttons.push(
+            osd_toggle_button(
+                icon(Icon::Shuffle, 16.0),
+                state.t("Shuffle Playlist"),
+                move || state.shuffle.get(),
+                false,
+                move || state.toggle_shuffle(),
+            )
+            .into_element(),
+        );
     }
-    buttons.push(osd_toggle_button(
-        dynamic(move || {
-            let a_only = state.ab_loop_a.get() && !state.ab_loop_b.get();
-            if a_only {
-                icon_colored(Icon::AbLoop, 16.0, "#78aeed")
-            } else {
-                icon(Icon::AbLoop, 16.0)
-            }
-        }),
-        state.t("Set/Clear A-B Loop Points"),
-        move || state.ab_loop_a.get() && state.ab_loop_b.get(),
-        move || state.ab_loop_a.get() && !state.ab_loop_b.get(),
-        move || state.toggle_ab_loop(),
-    ));
-    buttons.push(osd_toggle_button(
-        dynamic(move || {
-            let ic = match state.loop_mode.get() {
-                LoopMode::File => Icon::RepeatFile,
-                LoopMode::Off | LoopMode::Playlist => Icon::Repeat,
-            };
-            icon(ic, 16.0)
-        }),
-        state.t("Loop"),
-        move || state.loop_mode.get() != LoopMode::Off,
-        false,
-        move || state.cycle_loop(),
-    ));
-    buttons.push(osd_icon_button(
-        icon(Icon::Playlist, 16.0),
-        state.t("Playlist"),
-        move || state.active_modal.get() == ActiveModal::Playlist,
-        move || state.toggle_playlist_modal(),
-    ));
-    buttons.push(osd_icon_button(
+    buttons.push(
+        osd_toggle_button(
+            icon_reactive_tinted(
+                || Icon::AbLoop,
+                16.0,
+                move || {
+                    if state.ab_loop_a.get() && !state.ab_loop_b.get() {
+                        c_rgb(ACCENT_STANDALONE)
+                    } else {
+                        c_rgb(TEXT_PRIMARY)
+                    }
+                },
+            ),
+            state.t("Set/Clear A-B Loop Points"),
+            move || state.ab_loop_a.get() && state.ab_loop_b.get(),
+            move || state.ab_loop_a.get() && !state.ab_loop_b.get(),
+            move || state.toggle_ab_loop(),
+        )
+        .into_element(),
+    );
+    buttons.push(
+        osd_toggle_button(
+            icon_reactive(
+                move || match state.loop_mode.get() {
+                    LoopMode::File => Icon::RepeatFile,
+                    LoopMode::Off | LoopMode::Playlist => Icon::Repeat,
+                },
+                16.0,
+            ),
+            state.t("Loop"),
+            move || state.loop_mode.get() != LoopMode::Off,
+            false,
+            move || state.cycle_loop(),
+        )
+        .into_element(),
+    );
+    buttons.push(
+        osd_icon_button(
+            icon(Icon::Playlist, 16.0),
+            state.t("Playlist"),
+            move || state.active_modal.get() == ActiveModal::Playlist,
+            move || state.toggle_playlist_modal(),
+        )
+        .into_element(),
+    );
+    let options_btn = osd_icon_button(
         icon(Icon::Options, 16.0),
         state.t("Options"),
         move || state.active_popover.get() == ActivePopover::Options,
-        move || state.toggle_popover(ActivePopover::Options),
-    ));
-    buttons.push(osd_icon_button(
-        dynamic(move || {
-            icon(
-                if state.fullscreen.get() {
-                    Icon::Restore
-                } else {
-                    Icon::Fullscreen
+        || {},
+    );
+    buttons.push(options_popover_anchor(state, options_btn).into_element());
+    buttons.push(
+        osd_icon_button(
+            icon_reactive(
+                move || {
+                    if state.fullscreen.get() {
+                        Icon::Restore
+                    } else {
+                        Icon::Fullscreen
+                    }
                 },
                 16.0,
-            )
-        }),
-        state.t("Fullscreen"),
-        false,
-        move || state.toggle_fullscreen(),
-    ));
+            ),
+            state.t("Fullscreen"),
+            false,
+            move || state.toggle_fullscreen(),
+        )
+        .into_element(),
+    );
     buttons
 }
 
@@ -494,89 +558,100 @@ fn seek_marks_overlay(state: CineState) -> AnyElement {
 }
 
 /// Floating seek-bar hover time/chapter tooltip pill + optional live video thumbnail preview.
+///
+/// Mounts once per hover session via `when(...)` and updates position, time label, and thumbnail
+/// `seekTime` in place so moving the pointer across the seek bar never tears down or recreates
+/// the native `cine/thumb` libmpv preview instance.
 pub fn seek_hover_tooltip_layer(state: CineState) -> AnyElement {
-    dynamic(move || {
-        let Some(ratio) = state.seek_hover_ratio.get() else {
-            return view().into_element();
-        };
-        if state.idle.get() || !state.osd_visible.get() {
-            return view().into_element();
-        }
-        let hover_time = state.seek_hover_time.get();
-        let bar_w = state.seek_bar_width.get().max(100.0);
-        let win_w = window().width.0.max(332.0);
-        let center_x = 18.0 + (ratio as f32) * bar_w;
+    when(
+        move || {
+            state.seek_hover_ratio.get().is_some()
+                && !state.idle.get()
+                && state.osd_visible.get()
+        },
+        move || {
+            let hover_label = computed(move || {
+                let hover_time = state.seek_hover_time.get();
+                let time_str = format_time(hover_time);
+                match state.chapter_title_at(hover_time).map(|(t, _)| t) {
+                    Some(ch) => format!("{time_str} \u{2010} {ch}"),
+                    None => time_str,
+                }
+            });
 
-        let time_str = format_time(hover_time);
-        let chapter = state.chapter_title_at(hover_time).map(|(t, _)| t);
-        let label_text = match chapter {
-            Some(ch) => format!("{time_str} \u{2010} {ch}"),
-            None => time_str,
-        };
-        let approx_pill_w = (label_text.chars().count() as f32 * 8.0 + 24.0).clamp(58.0, 280.0);
-        let pill_left =
-            (center_x - approx_pill_w * 0.5).clamp(8.0, (win_w - approx_pill_w - 8.0).max(8.0));
-
-        let show_thumb = state.settings.get().thumbnail_preview
-            && state.is_local_media.get()
-            && !state.is_audio_only.get()
-            && !state.path.get().is_empty();
-
-        let mut layer = view()
-            .absolute()
-            .inset_0()
-            .z_index(30)
-            .pointer_events(PointerEvents::None);
-
-        if show_thumb {
-            let (tw, th) = state.thumb_dimensions();
-            let thumb_left = (center_x - tw * 0.5).clamp(8.0, (win_w - tw - 8.0).max(8.0));
-            let media_path = state.path.get();
-            layer = layer.child(
-                view()
-                    .absolute()
-                    .bottom(px(86.0))
-                    .left(px(thumb_left))
-                    .w(px(tw))
-                    .h(px(th))
-                    .rounded_xl()
-                    .overflow_hidden()
-                    .bg(c_rgb(0x0A0A0C))
-                    .border_1()
-                    .border_color(c_rgba(0x909090, 0.44))
-                    .shadow(drop_shadow(c_rgba(0x141414, 0.55), 8.0, 2.0))
-                    .child(
-                        native(THUMB_COMPONENT_NAME)
-                            .w_full()
-                            .h_full()
-                            .prop("mediaPath", move || json!(media_path))
-                            .prop("seekTime", move || json!(state.seek_hover_time.get())),
-                    ),
-            );
-        }
-
-        layer
-            .child(
-                view()
-                    .absolute()
-                    .bottom(px(44.0))
-                    .left(px(pill_left))
-                    .px(px(10.0))
-                    .py(px(6.0))
-                    .rounded_xl()
-                    .bg(popover_bg())
-                    .border_1()
-                    .border_color(c_rgba(0xFFFFFF, 0.08))
-                    .shadow(drop_shadow(c_rgba(0x000000, 0.36), 6.0, 1.0))
-                    .child(
-                        text(label_text)
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c_rgb(TEXT_PRIMARY)),
-                    ),
-            )
-            .into_element()
-    })
+            view()
+                .absolute()
+                .inset_0()
+                .z_index(30)
+                .pointer_events(PointerEvents::None)
+                .child(when(
+                    move || {
+                        state.settings.get().thumbnail_preview
+                            && state.is_local_media.get()
+                            && !state.is_audio_only.get()
+                            && !state.path.get().is_empty()
+                    },
+                    move || {
+                        view()
+                            .absolute()
+                            .bottom(px(86.0))
+                            .left(move || {
+                                let ratio = state.seek_hover_ratio.get().unwrap_or(0.0);
+                                let bar_w = state.seek_bar_width.get().max(100.0);
+                                let win_w = window().width.0.max(332.0);
+                                let center_x = 18.0 + (ratio as f32) * bar_w;
+                                let (tw, _) = state.thumb_dimensions();
+                                px((center_x - tw * 0.5).clamp(8.0, (win_w - tw - 8.0).max(8.0)))
+                            })
+                            .w(move || px(state.thumb_dimensions().0))
+                            .h(move || px(state.thumb_dimensions().1))
+                            .rounded_xl()
+                            .overflow_hidden()
+                            .bg(c_rgb(0x0A0A0C))
+                            .border_1()
+                            .border_color(c_rgba(0x909090, 0.44))
+                            .shadow(drop_shadow(c_rgba(0x141414, 0.55), 8.0, 2.0))
+                            .child(
+                                native(THUMB_COMPONENT_NAME)
+                                    .w_full()
+                                    .h_full()
+                                    .prop("mediaPath", move || json!(state.path.get()))
+                                    .prop("seekTime", move || json!(state.seek_hover_time.get())),
+                            )
+                    },
+                ))
+                .child(
+                    view()
+                        .absolute()
+                        .bottom(px(44.0))
+                        .left(move || {
+                            let ratio = state.seek_hover_ratio.get().unwrap_or(0.0);
+                            let bar_w = state.seek_bar_width.get().max(100.0);
+                            let win_w = window().width.0.max(332.0);
+                            let center_x = 18.0 + (ratio as f32) * bar_w;
+                            let approx_pill_w =
+                                (hover_label.get().chars().count() as f32 * 8.0 + 24.0)
+                                    .clamp(58.0, 280.0);
+                            px((center_x - approx_pill_w * 0.5)
+                                .clamp(8.0, (win_w - approx_pill_w - 8.0).max(8.0)))
+                        })
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .rounded_xl()
+                        .bg(popover_bg())
+                        .border_1()
+                        .border_color(c_rgba(0xFFFFFF, 0.08))
+                        .shadow(drop_shadow(c_rgba(0x000000, 0.36), 6.0, 1.0))
+                        .child(
+                            text(move || hover_label.get())
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c_rgb(TEXT_PRIMARY)),
+                        ),
+                )
+        },
+    )
+    .into_element()
 }
 
 #[cfg(test)]

@@ -1,6 +1,69 @@
-//! Visual design tokens, palette constants, and shadow/divider helpers.
+//! Visual design tokens, palette constants, `nsh-longbridge` theme scope, and shadow/divider helpers.
+
+use std::sync::LazyLock;
 
 use nsh_core::prelude::*;
+use nsh_longbridge::{
+    DialogHeaderAlign, HostConventions, ScopeTokens, ThemeAppearance, ToastPlacement,
+    provide_theme_scope_with,
+};
+
+// Motion duration tokens (milliseconds), aligned with DESIGN.md.
+pub const MOTION_INSTANT: f32 = 120.0;
+pub const MOTION_FAST: f32 = 180.0;
+pub const MOTION_BASE: f32 = 240.0;
+pub const MOTION_SLOW: f32 = 360.0;
+
+// Shared `nsh-longbridge` dark cinema theme scope (parsed once, shared across all views).
+pub static CINE_TOKENS: LazyLock<ScopeTokens> = LazyLock::new(|| {
+    let mut tokens = HostConventions::default()
+        .toast_placement(ToastPlacement::BottomCenter)
+        .dialog_header_align(DialogHeaderAlign::Center)
+        .menu_shortcut_visible(true)
+        .scope_tokens();
+
+    tokens = tokens
+        .set("radius", "10px")
+        .set("control-height", 32)
+        .set("duration", 150)
+        .set("background", "#050506")
+        .set("foreground", "#e5e5e5")
+        .set("card", "#222226")
+        .set("card-foreground", "#e5e5e5")
+        .set("popover", "#19191b")
+        .set("popover-foreground", "#e5e5e5")
+        .set("primary", "#3584e4")
+        .set("primary-foreground", "#ffffff")
+        .set("secondary", "#262628")
+        .set("secondary-foreground", "#e5e5e5")
+        .set("muted", "#262628")
+        .set("muted-foreground", "#a8a8ae")
+        .set("accent", "#343438")
+        .set("accent-foreground", "#ffffff")
+        .set("destructive", "#e01b24")
+        .set("destructive-foreground", "#ffffff")
+        .set("border", "rgba(255, 255, 255, 0.12)")
+        .set("input", "rgba(255, 255, 255, 0.16)")
+        .set("ring", "#78aeed")
+        .set("overlay", "rgba(0, 0, 0, 0.56)")
+        .set("dialog", "#050506")
+        .set("dialog-border", "rgba(255, 255, 255, 0.12)")
+        .set("dialog-radius", "16px")
+        .set("sheet", "rgba(5, 5, 6, 0.94)")
+        .set("sheet-border", "rgba(255, 255, 255, 0.13)")
+        .set("toast", "rgba(25, 25, 27, 0.96)")
+        .set("toast-border", "rgba(255, 255, 255, 0.12)")
+        .set("toast-radius", "9999px")
+        .set("toast-offset", 44);
+
+    tokens
+});
+
+/// Provides Cine NSH's dark cinema theme scope to all `nsh-longbridge` components in the current
+/// component subtree without adding a wrapper view node.
+pub fn apply_cine_theme_scope() {
+    let _ = provide_theme_scope_with(CINE_TOKENS.clone(), Some(ThemeAppearance::Dark));
+}
 
 // Palette
 pub const BG_CANVAS: u32 = 0x050506;

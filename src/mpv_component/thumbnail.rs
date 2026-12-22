@@ -12,12 +12,18 @@ use crate::mpv_ffi::MpvRenderContext;
 pub struct ThumbPreviewComponent {
     gl_area: gtk::GLArea,
     render_ctx: Rc<RefCell<Option<MpvRenderContext>>>,
-    core: ThumbCore,
+    core: Option<ThumbCore>,
 }
 
 impl ThumbPreviewComponent {
     pub(super) fn new(_ctx: ComponentContext) -> Self {
-        let core = ThumbCore::new();
+        let core = match ThumbCore::new() {
+            Ok(c) => Some(c),
+            Err(e) => {
+                log::warn!("Failed to initialize thumbnail preview libmpv: {e}");
+                None
+            }
+        };
 
         let gl_area = gtk::GLArea::new();
         gl_area.set_hexpand(true);
@@ -27,8 +33,7 @@ impl ThumbPreviewComponent {
 
         let render_ctx: Rc<RefCell<Option<MpvRenderContext>>> = Rc::new(RefCell::new(None));
 
-        {
-            let client_ref = Arc::clone(&core.client);
+        if let Some(client_ref) = core.as_ref().map(|c| Arc::clone(&c.client)) {
             let render_ctx_ref = Rc::clone(&render_ctx);
             gl_area.connect_realize(move |area| {
                 if let Ok(rctx) = attach_mpv_render_context(area, Arc::clone(&client_ref)) {
@@ -72,17 +77,23 @@ impl NativeComponent for ThumbPreviewComponent {
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
-        self.core.set_prop(name, value);
+        if let Some(core) = self.core.as_mut() {
+            core.set_prop(name, value);
+        }
     }
 
     fn command(&mut self, name: &str, args: &JsonValue) {
-        self.core.command(name, args);
+        if let Some(core) = self.core.as_mut() {
+            core.command(name, args);
+        }
     }
 }
 
 impl Drop for ThumbPreviewComponent {
     fn drop(&mut self) {
-        self.core.shutdown();
+        if let Some(core) = self.core.as_mut() {
+            core.shutdown();
+        }
         if self.gl_area.is_realized() {
             self.gl_area.make_current();
         }

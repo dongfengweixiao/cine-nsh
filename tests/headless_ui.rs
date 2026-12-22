@@ -2,16 +2,20 @@
 
 use cine_nsh::{
     CinePlayer,
-    state::{CineState, PlaylistItem},
+    config::{HistoryDayGroup, WatchHistoryEntry},
+    state::{ActiveModal, CineState, PlaylistItem},
     ui::{
-        controls::{active_popover_layer, osd_controls_bar},
+        controls::{active_popover_layer, osd_controls_bar, seek_hover_tooltip_layer},
         dialogs::active_modal_layer,
     },
 };
-use std::sync::Arc;
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use nsh_core::{
-    Command, EventKind, EventPayload, PressEvent, ViewKind,
+    Command, EventKind, EventPayload, MountItem, MouseEvent, PressEvent, ViewKind,
     desktop::{DesktopCommand, WindowMode, WindowRequest},
     geometry::point,
     keymap::Modifiers,
@@ -22,7 +26,22 @@ use serde_json::json;
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, WAIT, windowed_root};
 
+fn ensure_isolated_test_config_dir() {
+    static INIT: OnceLock<std::path::PathBuf> = OnceLock::new();
+    let _ = INIT.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("cine-nsh-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        // SAFETY: initialized once before any CineState reads `CINE_CONFIG_DIR`.
+        unsafe {
+            std::env::set_var("CINE_CONFIG_DIR", &dir);
+        }
+        dir
+    });
+}
+
 fn start_cine() -> Headless {
+    ensure_isolated_test_config_dir();
     let mut config = EngineConfig::new(windowed_root::<CinePlayer>());
     config.environment.os = Os::Linux;
     let mut app = Headless::start(config).expect("start headless CinePlayer");
@@ -33,7 +52,7 @@ fn start_cine() -> Headless {
 #[test]
 fn start_page_renders_core_actions() {
     let mut app = start_cine();
-    app.wait_for("Cine H").expect("Cine H title");
+    app.wait_for("Cine NSH").expect("Cine NSH title");
     app.wait_for("Drag and drop files here")
         .expect("drag and drop hint");
     app.wait_for("Open…").expect("Open button");
@@ -55,7 +74,7 @@ fn open_url_dialog_opens_and_closes() {
 #[test]
 fn main_menu_opens_preferences_shortcuts_and_about() {
     let mut app = start_cine();
-    app.wait_for("Cine H").unwrap();
+    app.wait_for("Cine NSH").unwrap();
 
     // Open Main Menu -> verify all 3 sections & open Preferences
     app.press("Main Menu").unwrap();
@@ -81,12 +100,12 @@ fn main_menu_opens_preferences_shortcuts_and_about() {
     app.press("Close").unwrap();
     app.wait_for_gone("Increase Subtitle Delay", WAIT).unwrap();
 
-    // Open Main Menu -> About Cine H
+    // Open Main Menu -> About Cine NSH
     app.press("Main Menu").unwrap();
-    app.wait_for("About Cine H").unwrap();
-    app.press("About Cine H").unwrap();
+    app.wait_for("About Cine NSH").unwrap();
+    app.press("About Cine NSH").unwrap();
     app.wait_for("1.9.3").unwrap();
-    app.wait_for("io.dongfengweixiao.cine").unwrap();
+    app.wait_for("io.github.dongfengweixiao.cine_nsh").unwrap();
     app.wait_for("Rust + NSH (Native Shell) + libmpv").unwrap();
     app.press("Close").unwrap();
 }
@@ -94,7 +113,7 @@ fn main_menu_opens_preferences_shortcuts_and_about() {
 #[test]
 fn watch_history_dialog_opens_from_start_page() {
     let mut app = start_cine();
-    app.wait_for("Cine H").unwrap();
+    app.wait_for("Cine NSH").unwrap();
     app.press("Watch History").unwrap();
     app.wait_for("Watch History").unwrap();
     app.press("Close").unwrap();
@@ -102,30 +121,32 @@ fn watch_history_dialog_opens_from_start_page() {
 
 #[component]
 fn PlaylistFixture() -> impl IntoElement {
+    ensure_isolated_test_config_dir();
+    cine_nsh::ui::theme::apply_cine_theme_scope();
     let state = CineState::new();
     state.idle.set(false);
     state.osd_visible.set(true);
     state.playlist_pos.set(0);
     state.playlist_count.set(3);
     state.playlist.set(vec![
-        PlaylistItem {
-            index: 0,
-            filename: "/videos/movie_one.mkv".to_owned(),
-            title: "movie_one".to_owned(),
-            playing: true,
-        },
-        PlaylistItem {
-            index: 1,
-            filename: "/music/track_two.flac".to_owned(),
-            title: "track_two".to_owned(),
-            playing: false,
-        },
-        PlaylistItem {
-            index: 2,
-            filename: "https://example.com/live.m3u8".to_owned(),
-            title: "Live Stream".to_owned(),
-            playing: false,
-        },
+        PlaylistItem::new(
+            0,
+            "/videos/movie_one.mkv".to_owned(),
+            "movie_one".to_owned(),
+            true,
+        ),
+        PlaylistItem::new(
+            1,
+            "/music/track_two.flac".to_owned(),
+            "track_two".to_owned(),
+            false,
+        ),
+        PlaylistItem::new(
+            2,
+            "https://example.com/live.m3u8".to_owned(),
+            "Live Stream".to_owned(),
+            false,
+        ),
     ]);
 
     view()
@@ -141,6 +162,7 @@ fn PlaylistFixture() -> impl IntoElement {
         )
         .child(active_popover_layer(state))
         .child(active_modal_layer(state))
+        .child(nsh_longbridge::toaster())
 }
 
 #[test]
@@ -158,6 +180,19 @@ fn playlist_button_opens_sheet_with_add_search_and_item_actions() {
     app.wait_for("movie_one").unwrap();
     app.wait_for("track_two").unwrap();
     app.wait_for("Live Stream").unwrap();
+
+    // Ensure the 650px Playlist bottom sheet card is horizontally centered inside the 960px window.
+    let sheet_card = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|n| n.kind == ViewKind::View && (n.bounds.size.width.0 - 650.0).abs() < 2.0)
+        .expect("expected 650px playlist sheet card");
+    assert!(
+        (sheet_card.bounds.origin.x.0 - 155.0).abs() <= 2.0,
+        "expected playlist sheet horizontally centered at x=155, got {:?}",
+        sheet_card.bounds
+    );
 
     // Open the `+` Add dropdown menu
     app.press("Add").unwrap();
@@ -217,28 +252,44 @@ fn options_button_opens_popover_and_controls_mpv_settings() {
     app.wait_for("Playback Speed").unwrap();
 
     // Ensure the scroll container inside Options has real rendered height (not collapsed to 0px)
-    let scroll_heights: Vec<f32> = app
-        .screen()
-        .layout_nodes()
-        .into_iter()
-        .filter(|n| format!("{:?}", n.kind) == "Scroll")
-        .map(|n| n.bounds.size.height.0)
-        .collect();
+    // and that `PopoverPanel` matches `options_panel` width (314px) with no horizontal overflow.
+    let opt_nodes = app.screen().layout_nodes();
+    let opt_scroll = opt_nodes
+        .iter()
+        .find(|n| format!("{:?}", n.kind) == "Scroll" && n.bounds.size.height.0 > 300.0)
+        .expect("expected non-collapsed Options scroll area (>300px)");
+    let opt_panel = opt_nodes
+        .iter()
+        .find(|n| n.id == opt_scroll.parent)
+        .expect("expected options_panel parent");
+    let popover_panel = opt_nodes
+        .iter()
+        .find(|n| n.id == opt_panel.parent)
+        .expect("expected PopoverPanel parent");
     assert!(
-        scroll_heights.iter().any(|&h| h > 300.0),
-        "expected non-collapsed Options scroll area (>300px), got {scroll_heights:?}"
+        (popover_panel.bounds.size.width.0 - 314.0).abs() <= 2.0,
+        "expected Options PopoverPanel width=314px, got {:?}",
+        popover_panel.bounds
+    );
+    assert!(
+        opt_panel.bounds.origin.x.0 + opt_panel.bounds.size.width.0
+            <= popover_panel.bounds.origin.x.0 + popover_panel.bounds.size.width.0 + 1.0,
+        "expected options_panel ({:?}) to fit inside PopoverPanel ({:?})",
+        opt_panel.bounds,
+        popover_panel.bounds
     );
 
     // Aspect Ratio dropdown
     app.press("Select Aspect Ratio").unwrap();
     app.wait_for("16:9").unwrap();
-    app.press("Aspect Ratio: 16:9").unwrap();
+    app.press("16:9").unwrap();
     app.wait_for("16:9").unwrap();
+    app.wait_for_gone("2.35:1", WAIT).unwrap();
 
     // Crop dropdown
     app.press("Select Crop").unwrap();
     app.wait_for("2.35:1").unwrap();
-    app.press("Crop: 2.35:1").unwrap();
+    app.press("2.35:1").unwrap();
     app.wait_for("2.35:1").unwrap();
 
     // Rotate, Zoom, Subtitle Delay, Playback Speed
@@ -269,6 +320,7 @@ fn options_button_opens_popover_and_controls_mpv_settings() {
 
 #[test]
 fn chinese_locale_localizes_start_page_menus_playlist_and_options() {
+    ensure_isolated_test_config_dir();
     let zh = Locale::parse("zh_CN").unwrap();
 
     // 1. Start page & Main Menu in Simplified Chinese
@@ -287,7 +339,7 @@ fn chinese_locale_localizes_start_page_menus_playlist_and_options() {
     app.press("主菜单").unwrap();
     app.wait_for("偏好设置").unwrap();
     app.wait_for("键盘快捷键").unwrap();
-    app.wait_for("关于 Cine H").unwrap();
+    app.wait_for("关于 Cine NSH").unwrap();
     app.press("偏好设置").unwrap();
     app.wait_for("硬件加速").unwrap();
     app.wait_for("图形卸载").unwrap();
@@ -375,12 +427,13 @@ fn narrow_window_wraps_all_control_buttons_without_clipping() {
 
 #[test]
 fn video_double_click_toggles_fullscreen_without_window_drag() {
+    ensure_isolated_test_config_dir();
     let mut config = EngineConfig::new(windowed_root::<CinePlayer>());
     config.environment.os = Os::Linux;
     config.viewport = size(px(960.0), px(600.0));
     let mut app = Headless::start(config).expect("start headless CinePlayer");
     app.first_render().expect("first render");
-    app.wait_for("Cine H").unwrap();
+    app.wait_for("Cine NSH").unwrap();
 
     let mpv_id = app
         .screen()
@@ -401,21 +454,19 @@ fn video_double_click_toggles_fullscreen_without_window_drag() {
     );
     app.wait_for_gone("Drag and drop files here", WAIT).unwrap();
 
-    // Find the full-viewport video interaction layer (sibling directly after `native("cine/mpv")`).
-    let nodes = app.screen().layout_nodes();
-    let mpv_idx = nodes
-        .iter()
-        .position(|n| n.id == mpv_id)
-        .expect("mpv node index");
-    let video_surface_id = nodes[mpv_idx + 1..]
-        .iter()
-        .find(|n| {
-            n.kind == ViewKind::View
-                && n.bounds.size.width.0 >= 700.0
-                && n.bounds.size.height.0 >= 400.0
-        })
-        .expect("expected full-viewport video click surface")
-        .id;
+    // Find the full-viewport video interaction trigger inside Layer 2 (`ContextMenu` -> trigger `View`).
+    let video_surface = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|n| n.test_id.as_deref() == Some("cine-video-surface"))
+        .expect("expected cine-video-surface interaction view");
+    assert!(
+        video_surface.bounds.size.width.0 >= 700.0 && video_surface.bounds.size.height.0 >= 400.0,
+        "expected full-viewport video click surface, got {:?}",
+        video_surface.bounds
+    );
+    let video_surface_id = video_surface.id;
 
     let dbl_event = PressEvent {
         position: point(px(300.0), px(240.0)),
@@ -477,7 +528,7 @@ fn video_double_click_toggles_fullscreen_without_window_drag() {
 #[test]
 fn native_overlay_menu_replaces_nsh_button_and_toggles_main_menu() {
     let mut app = start_cine();
-    app.wait_for("Cine H").unwrap();
+    app.wait_for("Cine NSH").unwrap();
 
     // Before GTK overlay menu mounts (headless fallback), the NSH Main Menu button is rendered.
     assert!(app.screen().matches("Main Menu").unwrap());
@@ -512,7 +563,28 @@ fn native_overlay_menu_replaces_nsh_button_and_toggles_main_menu() {
     );
     app.wait_for("Preferences").unwrap();
     app.wait_for("Keyboard Shortcuts").unwrap();
-    app.wait_for("About Cine H").unwrap();
+    app.wait_for("About Cine NSH").unwrap();
+
+    // Ensure no blank trigger node leaked into the Main Menu scroll container above "New Window".
+    let menu_nodes = app.screen().layout_nodes();
+    let menu_scroll = menu_nodes
+        .iter()
+        .find(|n| n.kind == ViewKind::Scroll)
+        .expect("expected Main Menu scroll container");
+    let first_menu_text_y = menu_nodes
+        .iter()
+        .filter(|n| {
+            n.kind == ViewKind::Text
+                && n.bounds.origin.x.0 >= menu_scroll.bounds.origin.x.0
+                && n.bounds.origin.y.0 >= menu_scroll.bounds.origin.y.0
+        })
+        .map(|n| n.bounds.origin.y.0)
+        .fold(f32::INFINITY, f32::min);
+    assert!(
+        (first_menu_text_y - menu_scroll.bounds.origin.y.0) <= 8.0,
+        "expected first Main Menu item right at top of menu scroll (scroll_y={}, first_text_y={first_menu_text_y})",
+        menu_scroll.bounds.origin.y.0
+    );
 
     // Clicking it again toggles the Main Menu popover closed.
     app.engine().control().dispatch_event(
@@ -524,4 +596,260 @@ fn native_overlay_menu_replaces_nsh_button_and_toggles_main_menu() {
         },
     );
     app.wait_for_gone("Preferences", WAIT).unwrap();
+}
+
+#[test]
+fn disabled_states_and_open_url_validation() {
+    let mut app = start_cine();
+    app.wait_for("Cine NSH").unwrap();
+
+    // Open URL dialog: submit button starts disabled until a non-empty URL is entered.
+    app.press("Open URL").unwrap();
+    app.wait_for("URL").unwrap();
+    assert!(
+        !app.screen().enabled("Open").unwrap(),
+        "expected Open button to be disabled when URL input is empty"
+    );
+    app.type_text("URL", "https://example.com/movie.mkv").unwrap();
+    app.next_change(WAIT).ok();
+    assert!(
+        app.screen().enabled("Open").unwrap(),
+        "expected Open button to enable once URL is entered"
+    );
+    app.press("Close").unwrap();
+    app.wait_for_gone("URL", WAIT).unwrap();
+
+    // Playback bar & Options disabled states (pos = 0 of 3 -> Previous disabled, Next enabled).
+    let mut config = EngineConfig::new(windowed_root::<PlaylistFixture>());
+    config.environment.os = Os::Linux;
+    config.viewport = size(px(960.0), px(720.0));
+    let mut bar_app = Headless::start(config).expect("start playlist fixture");
+    bar_app.first_render().expect("first render");
+    bar_app.wait_for("0:00").unwrap();
+
+    assert!(
+        !bar_app.screen().enabled("Previous").unwrap(),
+        "expected Previous button disabled at index 0"
+    );
+    assert!(
+        bar_app.screen().enabled("Next").unwrap(),
+        "expected Next button enabled when playlist has next item"
+    );
+
+    bar_app.press("Options").unwrap();
+    bar_app.wait_for("Reset All").unwrap();
+    assert!(
+        !bar_app.screen().enabled("Reset Rotation").unwrap(),
+        "expected Reset Rotation disabled at default 0°"
+    );
+    bar_app.press("Rotate Right").unwrap();
+    bar_app.wait_for("90°").unwrap();
+    assert!(
+        bar_app.screen().enabled("Reset Rotation").unwrap(),
+        "expected Reset Rotation enabled after rotating"
+    );
+}
+
+#[component]
+fn HistoryFixture() -> impl IntoElement {
+    ensure_isolated_test_config_dir();
+    cine_nsh::ui::theme::apply_cine_theme_scope();
+    let state = CineState::new();
+    state.history_groups.set(vec![HistoryDayGroup {
+        day_key: "2026-12-22".to_owned(),
+        display_date: "Today".to_owned(),
+        entries: vec![WatchHistoryEntry {
+            path: "/videos/demo_clip.mkv".to_owned(),
+            title: Some("demo_clip.mkv".to_owned()),
+            time: 1_700_000_000,
+        }],
+    }]);
+    state.active_modal.set(ActiveModal::History);
+
+    view()
+        .relative()
+        .size_full()
+        .child(active_modal_layer(state))
+        .child(nsh_longbridge::toaster())
+}
+
+#[test]
+fn watch_history_alert_dialog_clears_history() {
+    let mut config = EngineConfig::new(windowed_root::<HistoryFixture>());
+    config.environment.os = Os::Linux;
+    config.viewport = size(px(960.0), px(640.0));
+    let mut app = Headless::start(config).expect("start history fixture");
+    app.first_render().expect("first render");
+
+    app.wait_for("Watch History").unwrap();
+    app.wait_for("demo_clip").unwrap();
+    assert!(
+        app.screen().enabled("Clear All").unwrap(),
+        "expected Clear All enabled when watch history is non-empty"
+    );
+
+    // Open AlertDialog confirmation and Cancel — item remains.
+    app.press("Clear All").unwrap();
+    app.wait_for("Clear Watch History?").unwrap();
+    app.press("Cancel").unwrap();
+    app.wait_for_gone("Clear Watch History?", WAIT).unwrap();
+    app.wait_for("demo_clip").unwrap();
+
+    // Re-open AlertDialog and confirm destructive Clear All action (`text:Clear All` selects the
+    // AlertDialog confirm button rather than the icon-only header button behind the overlay).
+    app.press("Clear All").unwrap();
+    app.wait_for("Clear Watch History?").unwrap();
+    app.press("text:Clear All").unwrap();
+    app.wait_for_gone("Clear Watch History?", WAIT).unwrap();
+    app.wait_for_gone("demo_clip", WAIT).unwrap();
+    assert!(
+        !app.screen().enabled("Clear All").unwrap(),
+        "expected Clear All disabled after clearing watch history"
+    );
+}
+
+#[test]
+fn preferences_select_number_input_and_color_picker() {
+    let mut app = start_cine();
+    app.wait_for("Cine NSH").unwrap();
+
+    app.press("Main Menu").unwrap();
+    app.wait_for("Preferences").unwrap();
+    app.press("Preferences").unwrap();
+    app.wait_for("Open New Window for New Files").unwrap();
+    app.wait_for("Subtitle Color").unwrap();
+
+    // Cross-platform Select control for Left Click Action.
+    app.press("Left Click").unwrap();
+    app.wait_for("Focus/Play/Pause").unwrap();
+    app.press("Focus/Play/Pause").unwrap();
+    app.wait_for("Focus/Play/Pause").unwrap();
+
+    // Cross-platform `nsh-base::ColorPicker` inside Popover for Subtitle Color.
+    app.press("Subtitle Color").unwrap();
+    let _ = app.next_change(WAIT);
+    assert!(app.screen().matches("Hex").unwrap());
+    assert!(app.screen().matches("Color").unwrap());
+    assert!(app.screen().matches("Hue").unwrap());
+    assert!(app.screen().matches("Alpha").unwrap());
+}
+
+#[component]
+fn ScrubThumbFixture() -> impl IntoElement {
+    ensure_isolated_test_config_dir();
+    cine_nsh::ui::theme::apply_cine_theme_scope();
+    let state = CineState::new();
+    state.idle.set(false);
+    state.osd_visible.set(true);
+    state.is_local_media.set(true);
+    state.is_audio_only.set(false);
+    state.path.set("/videos/sample.mkv".to_owned());
+    state.duration.set(600.0);
+    state.video_dwidth.set(1920);
+    state.video_dheight.set(1080);
+
+    view()
+        .relative()
+        .size_full()
+        .child(
+            view()
+                .absolute()
+                .bottom(px(0.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .child(osd_controls_bar(state)),
+        )
+        .child(seek_hover_tooltip_layer(state))
+}
+
+#[test]
+fn seek_hover_scrub_reuses_thumb_native_view_without_recreation() {
+    let mut config = EngineConfig::new(windowed_root::<ScrubThumbFixture>());
+    config.environment.os = Os::Linux;
+    config.viewport = size(px(960.0), px(600.0));
+    let mut app = Headless::start(config).expect("start scrub fixture");
+
+    let native_creates = Arc::new(AtomicUsize::new(0));
+    let creates_cb = Arc::clone(&native_creates);
+    app.observe(move |_tag, batch| {
+        for item in &batch.items {
+            if matches!(item, MountItem::Create { kind: ViewKind::Native, .. }) {
+                creates_cb.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    });
+
+    app.first_render().expect("first render");
+    app.wait_for("10:00").unwrap();
+
+    // Locate the seek bar container (the wide View holding the Slider above the controls row).
+    let slider_node = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|n| n.kind == ViewKind::View && n.bounds.size.width.0 > 700.0 && n.bounds.size.height.0 <= 26.0)
+        .expect("expected seek bar hover track view");
+
+    // Scrub across 5 distinct hover positions along the seek bar.
+    for x in [120.0_f32, 240.0, 420.0, 600.0, 740.0] {
+        let mut ev = MouseEvent::default();
+        ev.position = point(px(x), px(10.0));
+        ev.page_position = point(px(x), px(520.0));
+        app.engine().control().dispatch_event(
+            slider_node.id,
+            EventKind::MouseMove,
+            EventPayload::Mouse(ev),
+        );
+        let _ = app.next_change(WAIT);
+    }
+
+    // `cine/thumb` must be mounted at most once and updated reactively in-place during scrubbing.
+    let total_creates = native_creates.load(Ordering::Relaxed);
+    assert!(
+        total_creates <= 1,
+        "expected seek hover scrub to create cine/thumb at most once (never tear down/recreate), got {total_creates}"
+    );
+}
+
+#[test]
+fn auto_resize_window_sets_window_bounds() {
+    let mut app = start_cine();
+    app.wait_for("Cine NSH").unwrap();
+
+    let mpv_id = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|n| n.kind == ViewKind::Native)
+        .expect("expected native cine/mpv node")
+        .id;
+
+    // Simulate mpv reporting 1280x720 output dimensions during playback.
+    for (name, value) in [
+        ("idle-active", json!(false)),
+        ("video-out-params/dw", json!(1280)),
+        ("video-out-params/dh", json!(720)),
+    ] {
+        app.engine().control().dispatch_event(
+            mpv_id,
+            EventKind::NativeEvent,
+            EventPayload::Native {
+                name: Arc::from("prop"),
+                data: json!({ "name": name, "value": value }),
+            },
+        );
+    }
+    let _ = app.next_change(WAIT);
+
+    let sent_resize = app.screen().commands().iter().any(|(_, cmd)| {
+        matches!(
+            cmd,
+            Command::Desktop(d)
+                if matches!(d.as_ref(), DesktopCommand::Request(WindowRequest::SetBounds(_)))
+        )
+    });
+    assert!(
+        sent_resize,
+        "expected cross-platform auto_resize_window to issue WindowRequest::SetBounds"
+    );
 }

@@ -44,7 +44,7 @@ const RAW_CATALOGS: &[(&str, &str)] = &[
 /// Supplementary Simplified Chinese translations for UI strings unique to `cine-nsh`
 /// (never overrides entries already defined in `assets/po/zh_CN.po`).
 const EXTRA_ZH_CN: &[(&str, &str)] = &[
-    ("About Cine H", "关于 Cine H"),
+    ("About Cine NSH", "关于 Cine NSH"),
     ("Application ID", "应用包名"),
     ("Close", "关闭"),
     ("Custom", "自定义"),
@@ -234,7 +234,7 @@ pub fn translate(lang: &str, msgid: &str) -> String {
     if let Some(found) = cat.get(msgid) {
         return found.to_owned();
     }
-    if msgid == "About Cine H"
+    if msgid == "About Cine NSH"
         && let Some(about_base) = cat.get("About Cine")
     {
         return about_base.replace("Cine", crate::config::APP_NAME);

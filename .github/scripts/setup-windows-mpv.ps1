@@ -1,28 +1,45 @@
-# Downloads prebuilt libmpv x86_64 Windows SDK (shinchiro/mpv-winbuild-cmake),
+# Downloads prebuilt libmpv Windows SDK (shinchiro/mpv-winbuild-cmake) for amd64 or arm64,
 # generates an MSVC import library (mpv.lib) from mpv.def or via dumpbin /exports,
-# and exports MPV_LIB_DIR + PATH for GitHub Actions steps.
+# and exports MPV_LIB_DIR, MPV_DLL_NAME, and PATH for GitHub Actions steps.
+param(
+    [ValidateSet("amd64", "x86_64", "arm64", "aarch64")]
+    [string]$Arch = "amd64"
+)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$workDir = Join-Path $env:RUNNER_TEMP "mpv-win-sdk"
+$isArm64 = $Arch -in @("arm64", "aarch64")
+$assetArch = if ($isArm64) { "aarch64" } else { "x86_64" }
+$libMachine = if ($isArm64) { "arm64" } else { "x64" }
+
+$workDir = Join-Path $env:RUNNER_TEMP "mpv-win-sdk-$assetArch"
 New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
 $headers = @{
-    "User-Agent" = "cine-h-ci"
+    "User-Agent" = "cine-nsh-ci"
     "Accept"     = "application/vnd.github+json"
 }
 if ($env:GH_TOKEN) {
     $headers["Authorization"] = "Bearer $env:GH_TOKEN"
 }
 
-Write-Host "Querying latest shinchiro/mpv-winbuild-cmake release..."
+Write-Host "Querying latest shinchiro/mpv-winbuild-cmake release for $assetArch..."
 $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
-$asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-[0-9].*\.7z$' -and $_.name -notmatch 'v3' } | Select-Object -First 1
+
+$primaryPattern = "^mpv-dev-$assetArch-[0-9].*\.7z$"
+$fallbackPattern = "^mpv-dev-$assetArch-.*\.7z$"
+$asset = $release.assets | Where-Object { $_.name -match $primaryPattern -and $_.name -notmatch 'v3' } | Select-Object -First 1
 if (-not $asset) {
-    $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1
+    $asset = $release.assets | Where-Object { $_.name -match $fallbackPattern -and $_.name -notmatch 'v3' } | Select-Object -First 1
 }
 if (-not $asset) {
-    throw "Could not find mpv-dev-x86_64 *.7z asset in shinchiro/mpv-winbuild-cmake latest release."
+    $asset = $release.assets | Where-Object { $_.name -match $fallbackPattern } | Select-Object -First 1
+}
+if (-not $asset) {
+    Write-Host "Available assets:"
+    $release.assets | Select-Object -ExpandProperty name | Write-Host
+    throw "Could not find mpv-dev-$assetArch *.7z asset in shinchiro/mpv-winbuild-cmake latest release."
 }
 
 $archivePath = Join-Path $workDir $asset.name
@@ -48,21 +65,36 @@ if (-not $dllFile) {
 
 $libDir = Join-Path $workDir "lib"
 New-Item -ItemType Directory -Force -Path $libDir | Out-Null
-$dllDest = Join-Path $libDir $dllFile.Name
-Copy-Item -Path $dllFile.FullName -Destination $dllDest -Force
 
-# Locate MSVC Hostx64\x64 tools (lib.exe and dumpbin.exe) via vswhere.
+# Copy libmpv-2.dll and any companion runtime DLLs shipped in the archive.
+Get-ChildItem -Path $extractDir -Recurse -Filter "*.dll" | ForEach-Object {
+    Copy-Item -Path $_.FullName -Destination (Join-Path $libDir $_.Name) -Force
+}
+$dllDest = Join-Path $libDir $dllFile.Name
+
+# Locate MSVC lib.exe and dumpbin.exe across both x64 and ARM64 Visual Studio hosts via vswhere.
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 $msvcBinDir = $null
 if (Test-Path $vswhere) {
-    $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if ($vsPath) {
-        $libCandidate = Get-ChildItem -Path (Join-Path $vsPath "VC\Tools\MSVC") -Recurse -Filter "lib.exe" |
-            Where-Object { $_.FullName -match 'Hostx64\\x64\\lib\.exe$' } |
-            Select-Object -First 1
-        if ($libCandidate) {
-            $msvcBinDir = $libCandidate.DirectoryName
+    $vsPaths = @(& $vswhere -latest -products * -property installationPath)
+    foreach ($vsPath in $vsPaths) {
+        if (-not $vsPath) { continue }
+        $msvcRoot = Join-Path $vsPath "VC\Tools\MSVC"
+        if (-not (Test-Path $msvcRoot)) { continue }
+        $preferredPatterns = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") {
+            @('Hostarm64\\arm64\\lib\.exe$', 'Hostx64\\arm64\\lib\.exe$', 'Hostx64\\x64\\lib\.exe$')
+        } else {
+            @('Hostx64\\x64\\lib\.exe$', 'Hostx64\\arm64\\lib\.exe$', 'Hostarm64\\arm64\\lib\.exe$')
         }
+        $allLibs = @(Get-ChildItem -Path $msvcRoot -Recurse -Filter "lib.exe" -ErrorAction SilentlyContinue)
+        foreach ($pat in $preferredPatterns) {
+            $match = $allLibs | Where-Object { $_.FullName -match $pat } | Select-Object -First 1
+            if ($match) {
+                $msvcBinDir = $match.DirectoryName
+                break
+            }
+        }
+        if ($msvcBinDir) { break }
     }
 }
 
@@ -101,8 +133,8 @@ if ($existingDef) {
 }
 
 $outLib = Join-Path $libDir "mpv.lib"
-Write-Host "Generating $outLib using $libExe..."
-& $libExe "/def:$defPath" "/name:$($dllFile.Name)" "/out:$outLib" "/machine:x64"
+Write-Host "Generating $outLib (/machine:$libMachine) using $libExe..."
+& $libExe "/def:$defPath" "/name:$($dllFile.Name)" "/out:$outLib" "/machine:$libMachine"
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outLib)) {
     throw "lib.exe failed to generate mpv.lib (exit $LASTEXITCODE)"
 }
@@ -110,5 +142,5 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outLib)) {
 "MPV_LIB_DIR=$libDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 "MPV_DLL_NAME=$($dllFile.Name)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 $libDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-Write-Host "Configured MPV_LIB_DIR=$libDir (DLL: $($dllFile.Name))"
+Write-Host "Configured MPV_LIB_DIR=$libDir (arch=$assetArch, DLL=$($dllFile.Name))"
 Get-ChildItem $libDir

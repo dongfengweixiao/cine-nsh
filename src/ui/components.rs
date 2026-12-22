@@ -1,7 +1,13 @@
-//! Reusable UI primitives shared across Start Page, OSD controls, popovers, options, and dialogs.
+//! Reusable UI compositions built over `nsh-longbridge` styled controls and Cine NSH theme tokens.
 
-use nsh_base::{input, switch};
 use nsh_core::prelude::*;
+use nsh_longbridge::{
+    ButtonElement, ButtonVariant, EmptyMediaVariant, IconName, InputGroupAlign, SelectItem,
+    SelectValue, Size, ToggleElement, ToggleVariant, button as lb_button, empty, empty_header,
+    empty_media, empty_title, input as lb_input, input_group, input_group_addon,
+    input_group_button, select as lb_select, switch as lb_switch, toggle as lb_toggle,
+    tooltip as lb_tooltip,
+};
 
 use crate::{
     state::CineState,
@@ -9,14 +15,13 @@ use crate::{
         icons::{Icon, icon},
         theme::{
             ACCENT, ACCENT_STANDALONE, ADW_CARD_BG, BG_CANVAS, CINE_LIGHT_PILL,
-            CINE_LIGHT_PILL_FG, CINE_LIGHT_PILL_HOVER, DESTRUCTIVE, DESTRUCTIVE_FG,
-            DESTRUCTIVE_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, c_rgb, c_rgba,
-            drop_shadow, modal_backdrop_bg, popover_bg,
+            CINE_LIGHT_PILL_FG, CINE_LIGHT_PILL_HOVER, TEXT_PRIMARY, c_rgb, c_rgba, drop_shadow,
+            popover_bg,
         },
     },
 };
 
-// --- Buttons ---------------------------------------------------------------------------------
+// --- Buttons (`nsh-longbridge::Button` & `Toggle`) -------------------------------------------
 
 /// Circular translucent icon button used across the OSD playback bar & header.
 pub fn osd_icon_button(
@@ -24,18 +29,21 @@ pub fn osd_icon_button(
     label: impl Into<String>,
     active: impl IntoReactive<bool>,
     on_click: impl Fn() + 'static,
-) -> View {
+) -> ButtonElement {
+    let label_str = label.into();
+    let tip_text = label_str.clone();
     let active = active.into_reactive();
-    view()
+    let active_bg = active.clone();
+    lb_button()
+        .variant(ButtonVariant::Ghost)
+        .icon_only(true)
+        .selected(move || active.get())
+        .accessibility_label(Some(SharedString::from(label_str)))
         .w(px(34.0))
         .h(px(34.0))
         .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
         .bg(move || {
-            if active.get() {
+            if active_bg.get() {
                 c_rgba(0xFFFFFF, 0.20)
             } else {
                 c_rgba(0xFFFFFF, 0.0)
@@ -43,13 +51,12 @@ pub fn osd_icon_button(
         })
         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.20)))
         .active(|s| s.bg(c_rgba(0xFFFFFF, 0.30)))
-        .role(AccessibilityRole::Button)
-        .label(label.into())
-        .on_press(move |_: &PressEvent| on_click())
+        .tooltip(lb_tooltip().child(tip_text))
+        .on_press(move |_: &_| on_click())
         .child(icon_el)
 }
 
-/// OSD toggle button (`shuffle`, `loop`, `ab-loop`):
+/// OSD toggle button (`shuffle`, `loop`, `ab-loop`) backed by `nsh-longbridge::Toggle`:
 /// - `checked`: frosted translucent circle with subtle `1px` white rim
 /// - `accent_a_loop`: accent blue tint & border when only A-point is set
 pub fn osd_toggle_button(
@@ -58,19 +65,21 @@ pub fn osd_toggle_button(
     checked: impl IntoReactive<bool>,
     accent_a_loop: impl IntoReactive<bool>,
     on_click: impl Fn() + 'static,
-) -> View {
-    let checked_bg = checked.into_reactive();
-    let checked_bd = checked_bg.clone();
+) -> ToggleElement {
+    let label_str = label.into();
+    let tip_text = label_str.clone();
+    let checked_state = checked.into_reactive();
+    let checked_bg = checked_state.clone();
+    let checked_bd = checked_state.clone();
     let accent_bg = accent_a_loop.into_reactive();
     let accent_bd = accent_bg.clone();
-    view()
+    lb_toggle()
+        .variant(ToggleVariant::Default)
+        .pressed(move || checked_state.get())
+        .accessibility_label(Some(SharedString::from(label_str)))
         .w(px(34.0))
         .h(px(34.0))
         .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
         .bg(move || {
             if accent_bg.get() {
                 c_rgba(ACCENT, 0.25)
@@ -92,29 +101,25 @@ pub fn osd_toggle_button(
         })
         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.20)))
         .active(|s| s.bg(c_rgba(0xFFFFFF, 0.30)))
-        .role(AccessibilityRole::Button)
-        .label(label.into())
-        .on_press(move |_: &PressEvent| on_click())
+        .tooltip(lb_tooltip().child(tip_text))
+        .on_change(move |_: &bool| on_click())
         .child(icon_el)
 }
 
 /// Primary pill button (`suggested-action` style, `44px` height).
-pub fn primary_pill_button(label: impl Into<String>, on_click: impl Fn() + 'static) -> View {
+pub fn primary_pill_button(label: impl Into<String>, on_click: impl Fn() + 'static) -> ButtonElement {
     let label_str = label.into();
-    view()
+    lb_button()
+        .variant(ButtonVariant::Default)
+        .size(Size::Lg)
+        .accessibility_label(Some(SharedString::from(label_str.clone())))
         .h(px(44.0))
         .px(px(24.0))
         .rounded_full()
         .bg(c_rgb(CINE_LIGHT_PILL))
         .hover(|s| s.bg(c_rgb(CINE_LIGHT_PILL_HOVER)))
         .active(|s| s.bg(c_rgb(0xCCCCCC)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .role(AccessibilityRole::Button)
-        .label(label_str.clone())
-        .on_press(move |_: &PressEvent| on_click())
+        .on_press(move |_: &_| on_click())
         .child(
             text(label_str)
                 .text_color(c_rgb(CINE_LIGHT_PILL_FG))
@@ -123,23 +128,23 @@ pub fn primary_pill_button(label: impl Into<String>, on_click: impl Fn() + 'stat
         )
 }
 
-/// Secondary muted pill button (`Open Folder`, `Open URL`, `Load All`, `Cancel`).
-pub fn secondary_pill_button(label: impl Into<String>, on_click: impl Fn() + 'static) -> View {
+/// Secondary muted pill button (`Open Folder`, `Open URL`, `Cancel`).
+pub fn secondary_pill_button(
+    label: impl Into<String>,
+    on_click: impl Fn() + 'static,
+) -> ButtonElement {
     let label_str = label.into();
-    view()
+    lb_button()
+        .variant(ButtonVariant::Secondary)
+        .size(Size::Lg)
+        .accessibility_label(Some(SharedString::from(label_str.clone())))
         .h(px(44.0))
         .px(px(24.0))
         .rounded_full()
         .bg(c_rgba(0xFFFFFF, 0.15))
         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
         .active(|s| s.bg(c_rgba(0xFFFFFF, 0.24)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .role(AccessibilityRole::Button)
-        .label(label_str.clone())
-        .on_press(move |_: &PressEvent| on_click())
+        .on_press(move |_: &_| on_click())
         .child(
             text(label_str)
                 .text_color(c_rgb(TEXT_PRIMARY))
@@ -148,7 +153,7 @@ pub fn secondary_pill_button(label: impl Into<String>, on_click: impl Fn() + 'st
         )
 }
 
-/// Reusable circular icon button with configurable diameter, resting tint, and icon size.
+/// Reusable circular icon button backed by `nsh-longbridge::Button`.
 pub fn circular_icon_button(
     which: Icon,
     icon_size: f32,
@@ -156,54 +161,33 @@ pub fn circular_icon_button(
     rest_alpha: f32,
     a11y: impl Into<String>,
     on_click: impl Fn() + 'static,
-) -> View {
-    view()
+) -> ButtonElement {
+    let label_str = a11y.into();
+    lb_button()
+        .variant(ButtonVariant::Ghost)
+        .icon_only(true)
+        .accessibility_label(Some(SharedString::from(label_str)))
         .w(px(diameter))
         .h(px(diameter))
         .rounded_full()
         .bg(c_rgba(0xFFFFFF, rest_alpha))
         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
         .active(|s| s.bg(c_rgba(0xFFFFFF, 0.25)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .role(AccessibilityRole::Button)
-        .label(a11y.into())
-        .on_press(move |_: &PressEvent| on_click())
+        .on_press(move |_: &_| on_click())
         .child(icon(which, icon_size))
 }
 
-/// Reusable circular text/glyph button (e.g. `−` / `+` steppers in Preferences).
+/// Reusable circular icon stepper button (minus / plus steppers).
 pub fn circular_glyph_button(
-    glyph: &'static str,
+    which: Icon,
     a11y: impl Into<String>,
     on_click: impl Fn() + 'static,
-) -> View {
-    view()
-        .w(px(30.0))
-        .h(px(30.0))
-        .rounded_full()
-        .bg(c_rgba(0xFFFFFF, 0.10))
-        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
-        .active(|s| s.bg(c_rgba(0xFFFFFF, 0.25)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .role(AccessibilityRole::Button)
-        .label(a11y.into())
-        .on_press(move |_: &PressEvent| on_click())
-        .child(
-            text(glyph)
-                .text_size(px(14.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(c_rgb(TEXT_PRIMARY)),
-        )
+) -> ButtonElement {
+    circular_icon_button(which, 14.0, 30.0, 0.10, a11y, on_click)
 }
 
 /// Standard `28px` circular Close button used in modal and sheet headers.
-pub fn modal_close_button(state: CineState) -> View {
+pub fn modal_close_button(state: CineState) -> ButtonElement {
     circular_icon_button(Icon::Close, 13.0, 28.0, 0.10, state.t("Close"), move || {
         state.close_modal();
     })
@@ -215,14 +199,21 @@ pub fn sheet_header_icon_button(
     label: impl Into<String>,
     active: impl IntoReactive<bool>,
     on_click: impl Fn() + 'static,
-) -> View {
+) -> ButtonElement {
+    let label_str = label.into();
+    let tip = label_str.clone();
     let active = active.into_reactive();
-    view()
+    let active_bg = active.clone();
+    lb_button()
+        .variant(ButtonVariant::Ghost)
+        .icon_only(true)
+        .selected(move || active.get())
+        .accessibility_label(Some(SharedString::from(label_str)))
         .w(px(32.0))
         .h(px(32.0))
         .rounded_lg()
         .bg(move || {
-            if active.get() {
+            if active_bg.get() {
                 c_rgba(0xFFFFFF, 0.20)
             } else {
                 c_rgba(0xFFFFFF, 0.0)
@@ -230,13 +221,8 @@ pub fn sheet_header_icon_button(
         })
         .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.14)))
         .active(|s| s.bg(c_rgba(0xFFFFFF, 0.22)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .role(AccessibilityRole::Button)
-        .label(label.into())
-        .on_press(move |_: &PressEvent| on_click())
+        .tooltip(lb_tooltip().child(tip))
+        .on_press(move |_: &_| on_click())
         .child(icon(which, 16.0))
 }
 
@@ -245,43 +231,23 @@ pub fn context_action_chip(
     label: impl Into<String>,
     destructive: bool,
     on_click: impl Fn() + 'static,
-) -> View {
+) -> ButtonElement {
     let label_str = label.into();
-    view()
-        .px(px(10.0))
-        .py(px(5.0))
-        .rounded_md()
-        .bg(if destructive {
-            c_rgba(DESTRUCTIVE, 0.20)
+    lb_button()
+        .variant(if destructive {
+            ButtonVariant::Destructive
         } else {
-            c_rgba(0xFFFFFF, 0.08)
+            ButtonVariant::Secondary
         })
-        .hover(move |s| {
-            s.bg(if destructive {
-                c_rgba(DESTRUCTIVE_HOVER, 0.34)
-            } else {
-                c_rgba(0xFFFFFF, 0.16)
-            })
-        })
-        .cursor_pointer()
-        .role(AccessibilityRole::Button)
-        .label(label_str.clone())
-        .on_press(move |_: &PressEvent| on_click())
-        .child(
-            text(label_str)
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if destructive {
-                    c_rgb(DESTRUCTIVE_FG)
-                } else {
-                    c_rgb(TEXT_PRIMARY)
-                }),
-        )
+        .size(Size::Xs)
+        .accessibility_label(Some(SharedString::from(label_str.clone())))
+        .on_press(move |_: &_| on_click())
+        .child(label_str)
 }
 
-// --- Popovers & Menu Rows --------------------------------------------------------------------
+// --- Popovers & Menu Cards -------------------------------------------------------------------
 
-/// Floating popover card container.
+/// Floating popover card container (used by custom content popovers).
 pub fn popover_card(width: f32) -> View {
     view()
         .w(px(width))
@@ -297,155 +263,9 @@ pub fn popover_card(width: f32) -> View {
         .on_press(|_: &PressEvent| {})
 }
 
-/// Flush-left action row inside popovers & context menus with optional right-aligned shortcut.
-pub fn menu_action_row(
-    label: impl Into<String>,
-    shortcut: Option<&'static str>,
-    bold: bool,
-    on_click: impl Fn() + 'static,
-) -> View {
-    let label_str = label.into();
-    let a11y = label_str.clone();
-    let mut row = view()
-        .w_full()
-        .px(px(12.0))
-        .py(px(7.0))
-        .rounded_lg()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(14.0))
-        .cursor_pointer()
-        .bg(c_rgba(0xFFFFFF, 0.0))
-        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.12)))
-        .active(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
-        .role(AccessibilityRole::Button)
-        .label(a11y)
-        .on_press(move |_: &PressEvent| on_click())
-        .child(
-            text(label_str)
-                .text_size(px(13.5))
-                .font_weight(if bold {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(c_rgb(TEXT_PRIMARY))
-                .truncate(),
-        );
+// --- Modal Cards, Headers & Grouped Sections -------------------------------------------------
 
-    if let Some(sc) = shortcut {
-        row = row.child(
-            text(sc)
-                .text_size(px(12.5))
-                .text_color(c_rgb(TEXT_MUTED)),
-        );
-    }
-    row
-}
-
-/// Radio selection row inside Subtitles / Audio / Video / Chapters popovers.
-pub fn menu_radio_row(
-    label: impl Into<String>,
-    selected: bool,
-    on_click: impl Fn() + 'static,
-) -> View {
-    let label_str = label.into();
-    let a11y = label_str.clone();
-    let mut ring = view()
-        .w(px(16.0))
-        .h(px(16.0))
-        .rounded_full()
-        .border_1()
-        .border_color(if selected {
-            c_rgba(0xFFFFFF, 0.55)
-        } else {
-            c_rgba(0xFFFFFF, 0.30)
-        })
-        .flex()
-        .items_center()
-        .justify_center();
-
-    if selected {
-        ring = ring.child(
-            view()
-                .w(px(7.0))
-                .h(px(7.0))
-                .rounded_full()
-                .bg(c_rgb(TEXT_PRIMARY)),
-        );
-    }
-
-    view()
-        .w_full()
-        .px(px(10.0))
-        .py(px(7.0))
-        .rounded_lg()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .cursor_pointer()
-        .bg(c_rgba(0xFFFFFF, 0.0))
-        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.12)))
-        .active(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
-        .role(AccessibilityRole::Button)
-        .label(a11y)
-        .on_press(move |_: &PressEvent| on_click())
-        .child(ring)
-        .child(
-            text(label_str)
-                .flex_1()
-                .text_size(px(13.5))
-                .text_color(c_rgb(TEXT_PRIMARY))
-                .truncate(),
-        )
-}
-
-// --- Modal Shells, Headers & Cards -----------------------------------------------------------
-
-/// Centered modal overlay backdrop; clicking outside dismisses the active modal.
-pub fn modal_shell(state: CineState, card: View) -> View {
-    view()
-        .absolute()
-        .inset_0()
-        .z_index(80)
-        .bg(modal_backdrop_bg())
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(px(20.0))
-        .on_press(move |_: &PressEvent| state.close_modal())
-        .child(card.on_press(move |_: &PressEvent| {
-            state.pref_dropdown.set(None);
-        }))
-}
-
-/// Bottom-anchored modal sheet backdrop (`presentation-mode: bottom_sheet`).
-pub fn bottom_sheet_shell(state: CineState, sheet: View) -> View {
-    view()
-        .absolute()
-        .inset_0()
-        .z_index(80)
-        .bg(modal_backdrop_bg())
-        .flex()
-        .items_end()
-        .justify_center()
-        .pt(px(20.0))
-        .px(px(12.0))
-        .on_press(move |_: &PressEvent| state.close_modal())
-        .on_mouse_up(move |_: &MouseEvent| {
-            state.playlist_drag_from.set(None);
-            state.playlist_drag_over.set(None);
-        })
-        .child(sheet.on_press(move |_: &PressEvent| {
-            state.playlist_add_menu_open.set(false);
-            state.playlist_row_menu.set(None);
-        }))
-}
-
-/// Rounded Adwaita modal surface card.
+/// Rounded Adwaita modal surface container used inside `nsh-longbridge::DialogContent`.
 pub fn dialog_card(width: f32, max_height: f32) -> View {
     view()
         .relative()
@@ -454,9 +274,6 @@ pub fn dialog_card(width: f32, max_height: f32) -> View {
         .max_h(px(max_height))
         .rounded_2xl()
         .bg(c_rgb(BG_CANVAS))
-        .border_1()
-        .border_color(c_rgba(0xFFFFFF, 0.12))
-        .shadow(drop_shadow(c_rgba(0x000000, 0.55), 24.0, 8.0))
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -465,7 +282,7 @@ pub fn dialog_card(width: f32, max_height: f32) -> View {
 /// Centered Adwaita dialog header bar: balanced left slot, centered bold title, right Close button.
 pub fn modal_header_with_left(
     title: impl Into<String>,
-    left_slot: Option<View>,
+    left_slot: Option<AnyElement>,
     state: CineState,
 ) -> View {
     let left = view()
@@ -501,6 +318,7 @@ pub fn modal_header_with_left(
                         .text_size(px(15.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(c_rgb(TEXT_PRIMARY))
+                        .role(AccessibilityRole::Header)
                         .truncate(),
                 ),
         )
@@ -543,53 +361,46 @@ pub fn titled_card_group(heading: impl Into<String>, card: View) -> View {
             text(heading.into())
                 .text_size(px(13.0))
                 .font_weight(FontWeight::BOLD)
-                .text_color(c_rgb(TEXT_PRIMARY)),
+                .text_color(c_rgb(TEXT_PRIMARY))
+                .role(AccessibilityRole::Header),
         )
         .child(card)
 }
 
-/// Centered empty/no-results placeholder with optional icon and heading.
+/// Centered empty/no-results placeholder backed by `nsh-longbridge::Empty`.
 pub fn empty_state(icon_opt: Option<(Icon, f32)>, heading: Option<String>, pad_y: f32) -> View {
-    let mut box_el = view()
+    let mut header = empty_header();
+    if let Some((ic, sz)) = icon_opt {
+        header = header.child(
+            empty_media()
+                .variant(EmptyMediaVariant::Default)
+                .child(icon(ic, sz).opacity(0.45)),
+        );
+    }
+    if let Some(title) = heading {
+        header = header.child(empty_title().child(title));
+    }
+    view()
         .w_full()
         .py(px(pad_y))
         .flex()
-        .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(10.0));
-    if let Some((ic, sz)) = icon_opt {
-        box_el = box_el.child(icon(ic, sz).opacity(0.45));
-    }
-    if let Some(title) = heading {
-        box_el = box_el.child(
-            text(title)
-                .text_size(px(15.5))
-                .font_weight(FontWeight::BOLD)
-                .text_color(c_rgb(TEXT_SECONDARY)),
-        );
-    }
-    box_el
+        .child(empty().child(header))
 }
 
 // --- Form, Search & Settings Controls --------------------------------------------------------
 
-/// Adwaita-styled toggle switch wrapper that stops press propagation to parent rows.
+/// `nsh-longbridge::Switch` wrapper that stops press propagation to parent rows.
 pub fn adw_switch(
     a11y_label: String,
     checked: impl Fn() -> bool + Copy + 'static,
     on_toggle: impl Fn(bool) + 'static,
 ) -> View {
     view().on_press(|_: &PressEvent| {}).child(
-        switch()
+        lb_switch()
             .checked(checked)
             .accessibility_label(Some(SharedString::from(a11y_label)))
-            .track_class(Some(SharedString::from(
-                "w-11 h-6 p-0.5 rounded-full flex items-center cursor-pointer bg-white/20 checked:bg-[#3584e4]",
-            )))
-            .thumb_class(Some(SharedString::from(
-                "size-5 rounded-full bg-white checked:translate-x-5",
-            )))
             .on_change(move |v: &bool| on_toggle(*v)),
     )
 }
@@ -617,7 +428,7 @@ pub fn switch_row(
         left = left.child(
             text(sub)
                 .text_size(px(11.5))
-                .text_color(c_rgb(TEXT_MUTED)),
+                .text_color(c_rgba(0xA8A8AE, 0.85)),
         );
     }
 
@@ -638,171 +449,104 @@ pub fn switch_row(
         .child(adw_switch(title_str, checked, on_toggle))
 }
 
-/// Generic expandable inline dropdown row inside a [`boxed_card`] (e.g. Mouse Click Actions).
+/// Generic semantic dropdown row backed by `nsh-longbridge::Select` inside a [`boxed_card`].
 pub fn dropdown_select_row<T: Copy + PartialEq + 'static>(
     state: CineState,
-    dropdown_id: &'static str,
+    _dropdown_id: &'static str,
     title: String,
     options: &'static [T],
     label_of: fn(T) -> &'static str,
     current: impl Fn() -> T + Copy + 'static,
     on_select: impl Fn(T) + Copy + 'static,
 ) -> View {
+    let items_fn = move || {
+        options
+            .iter()
+            .enumerate()
+            .map(|(i, opt)| SelectItem::new(i.to_string(), state.t(label_of(*opt))))
+            .collect::<Vec<_>>()
+    };
+    let val_fn = move || {
+        let cur = current();
+        let idx = options.iter().position(|&o| o == cur).unwrap_or(0);
+        SelectValue::Controlled(Some(SharedString::from(idx.to_string())))
+    };
+
     view()
         .w_full()
+        .min_h(px(52.0))
+        .px(px(14.0))
+        .py(px(10.0))
         .flex()
-        .flex_col()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
         .child(
-            view()
-                .w_full()
-                .min_h(px(52.0))
-                .px(px(14.0))
-                .py(px(10.0))
-                .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.05)))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .cursor_pointer()
-                .role(AccessibilityRole::Button)
-                .label(title.clone())
-                .on_press(move |_: &PressEvent| {
-                    state.pref_dropdown.update(|cur| {
-                        *cur = if *cur == Some(dropdown_id) {
-                            None
-                        } else {
-                            Some(dropdown_id)
-                        };
-                    });
-                })
-                .child(
-                    text(title)
-                        .text_size(px(14.0))
-                        .text_color(c_rgb(TEXT_PRIMARY)),
-                )
-                .child(
-                    view()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            text(move || state.t(label_of(current())))
-                                .text_size(px(13.5))
-                                .text_color(c_rgb(TEXT_SECONDARY)),
-                        )
-                        .child(icon(Icon::ChevronDown, 14.0)),
-                ),
+            text(title.clone())
+                .text_size(px(14.0))
+                .text_color(c_rgb(TEXT_PRIMARY)),
         )
-        .child(when(
-            move || state.pref_dropdown.get() == Some(dropdown_id),
-            move || {
-                let cur = current();
-                let mut list = view()
-                    .w_full()
-                    .px(px(10.0))
-                    .pb(px(8.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .on_press(|_: &PressEvent| {});
-                for &opt in options {
-                    let is_sel = cur == opt;
-                    list = list.child(
-                        view()
-                            .w_full()
-                            .px(px(12.0))
-                            .py(px(7.0))
-                            .rounded_lg()
-                            .bg(if is_sel {
-                                c_rgba(ACCENT, 0.25)
-                            } else {
-                                c_rgba(0xFFFFFF, 0.04)
-                            })
-                            .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.12)))
-                            .cursor_pointer()
-                            .on_press(move |_: &PressEvent| {
-                                on_select(opt);
-                                state.pref_dropdown.set(None);
-                            })
-                            .child(
-                                text(state.t(label_of(opt)))
-                                    .text_size(px(13.0))
-                                    .font_weight(if is_sel {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(c_rgb(TEXT_PRIMARY)),
-                            ),
-                    );
-                }
-                list
-            },
-        ))
+        .child(
+            lb_select()
+                .size(Size::Sm)
+                .w(px(176.0))
+                .accessibility_label(Some(SharedString::from(title)))
+                .items(items_fn)
+                .value(val_fn)
+                .on_change(move |v: &Option<SharedString>| {
+                    if let Some(s) = v
+                        && let Ok(idx) = s.parse::<usize>()
+                        && let Some(&opt) = options.get(idx)
+                    {
+                        on_select(opt);
+                    }
+                }),
+        )
 }
 
-/// Reusable rounded search bar with magnifying-glass icon and optional clear button.
+/// Reusable rounded search bar powered by `nsh-longbridge::InputGroup` + `Input`.
 pub fn search_input_box(
     value: Signal<String>,
     label: impl Into<String>,
     placeholder: impl Into<String>,
     clear_label: Option<String>,
     max_width: f32,
-    border_alpha: f32,
+    _border_alpha: f32,
 ) -> View {
-    let mut box_el = view()
+    let mut group = input_group()
+        .size(Size::Sm)
         .w_full()
-        .max_w(px(max_width))
-        .h(px(34.0))
-        .px(px(10.0))
-        .rounded_lg()
-        .bg(c_rgb(ADW_CARD_BG))
-        .border_1()
-        .border_color(c_rgba(0xFFFFFF, border_alpha))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .child(icon(Icon::Search, 14.0).opacity(0.65))
+        .child(input_group_addon().child(icon(Icon::Search, 14.0).opacity(0.65)))
         .child(
-            input()
-                .flex_1()
-                .h(px(30.0))
-                .bg(c_rgba(0x000000, 0.0))
-                .text_color(c_rgb(TEXT_PRIMARY))
-                .text_size(px(13.0))
-                .label(label.into())
-                .placeholder(placeholder.into())
-                .placeholder_color(c_rgb(TEXT_MUTED))
-                .value(value)
-                .on_change(move |q: &str| {
-                    value.set(q.to_owned());
+            lb_input()
+                .accessibility_label(Some(SharedString::from(label.into())))
+                .placeholder(Some(SharedString::from(placeholder.into())))
+                .value(move || Some(SharedString::from(value.get())))
+                .on_change(move |q: &String| {
+                    value.set(q.clone());
                 }),
         );
 
     if let Some(clear_a11y) = clear_label {
-        box_el = box_el.child(when(
+        group = group.child(when(
             move || !value.get().is_empty(),
             move || {
-                view()
-                    .w(px(22.0))
-                    .h(px(22.0))
-                    .rounded_full()
-                    .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.14)))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .role(AccessibilityRole::Button)
-                    .label(clear_a11y.clone())
-                    .on_press(move |_: &PressEvent| {
-                        value.set(String::new());
-                    })
-                    .child(icon(Icon::Close, 11.0))
+                input_group_addon()
+                    .align(InputGroupAlign::InlineEnd)
+                    .child(
+                        input_group_button()
+                            .variant(ButtonVariant::Ghost)
+                            .icon_only(true)
+                            .icon(Some(IconName::X))
+                            .accessibility_label(Some(SharedString::from(clear_a11y.clone())))
+                            .on_press(move |_: &_| {
+                                value.set(String::new());
+                            }),
+                    )
             },
         ));
     }
 
-    box_el
+    view().w_full().max_w(px(max_width)).child(group)
 }

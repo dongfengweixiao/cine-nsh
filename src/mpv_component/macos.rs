@@ -12,7 +12,7 @@ use std::{
     ptr::NonNull,
     rc::Rc,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
@@ -45,6 +45,32 @@ use super::{
 use crate::mpv_ffi::{MpvClient, MpvSwRenderContext};
 
 static NEXT_SURFACE_ID: AtomicU64 = AtomicU64::new(1);
+static MAC_BUFFER_POOL: OnceLock<Mutex<Vec<Vec<u8>>>> = OnceLock::new();
+const MAX_POOLED_BUFFERS: usize = 3;
+
+fn buffer_pool() -> &'static Mutex<Vec<Vec<u8>>> {
+    MAC_BUFFER_POOL.get_or_init(|| Mutex::new(Vec::with_capacity(MAX_POOLED_BUFFERS)))
+}
+
+fn take_pixel_buffer(byte_len: usize) -> Vec<u8> {
+    if let Ok(mut pool) = buffer_pool().lock()
+        && let Some(mut buf) = pool.pop()
+    {
+        if buf.len() != byte_len {
+            buf.resize(byte_len, 0);
+        }
+        return buf;
+    }
+    vec![0u8; byte_len]
+}
+
+fn recycle_pixel_buffer(buf: Vec<u8>) {
+    if let Ok(mut pool) = buffer_pool().lock()
+        && pool.len() < MAX_POOLED_BUFFERS
+    {
+        pool.push(buf);
+    }
+}
 
 struct MacSurface {
     view: Retained<NSView>,
@@ -126,7 +152,8 @@ pub fn register_mpv_component(
 fn make_cg_image(width: usize, height: usize, pixels: Vec<u8>) -> Option<CFRetained<CGImage>> {
     unsafe extern "C-unwind" fn release(info: *mut c_void, _: NonNull<c_void>, _: usize) {
         // SAFETY: `info` is the Box<Vec<u8>> transferred to CGDataProvider below.
-        drop(unsafe { Box::from_raw(info.cast::<Vec<u8>>()) });
+        let buf = unsafe { *Box::from_raw(info.cast::<Vec<u8>>()) };
+        recycle_pixel_buffer(buf);
     }
 
     // SAFETY: CoreGraphics constant.
@@ -188,12 +215,13 @@ fn render_surface(surface_id: u64) {
         let w = ((bounds.size.width * scale).round() as usize).clamp(2, 3840);
         let h = ((bounds.size.height * scale).round() as usize).clamp(2, 2160);
         let stride = w * 4;
-        let mut pixels = vec![0u8; stride * h];
+        let mut pixels = take_pixel_buffer(stride * h);
 
         if !surf
             .render_ctx
             .render(w as i32, h as i32, stride, c"rgb0", &mut pixels)
         {
+            recycle_pixel_buffer(pixels);
             return;
         }
 
@@ -254,36 +282,46 @@ fn create_mac_surface(
 struct MacMpvComponent {
     view: Retained<NSView>,
     surface_id: Option<u64>,
-    core: MpvCore,
+    core: Option<MpvCore>,
 }
 
 impl MacMpvComponent {
     fn new(ctx: ComponentContext, initial_files: Vec<String>) -> Self {
         let emit_ctx = ctx.clone();
-        let core = MpvCore::new(Arc::new(move |name, data| emit_ctx.emit(name, data)));
-
-        match create_mac_surface(Arc::clone(&core.client)) {
-            Ok((surface_id, view)) => {
-                ctx.emit("ready", json!({ "ok": true }));
-                core.load_initial_or_session(&initial_files);
-                Self {
-                    view,
-                    surface_id: Some(surface_id),
-                    core,
-                }
-            }
+        let core = match MpvCore::new(Arc::new(move |name, data| emit_ctx.emit(name, data))) {
+            Ok(c) => Some(c),
             Err(e) => {
-                log::error!("Failed to create macOS mpv render surface: {e}");
-                ctx.emit("error", json!({ "message": e }));
-                let mtm = MainThreadMarker::new()
-                    .expect("macOS NativeComponent must be created on main thread");
-                let fallback = Retained::into_super(CineVideoView::new(mtm, 0));
-                Self {
-                    view: fallback,
-                    surface_id: None,
-                    core,
+                log::error!("Failed to initialize libmpv: {e}");
+                ctx.emit("error", json!({ "message": format!("libmpv init failed: {e}") }));
+                None
+            }
+        };
+
+        if let Some(c) = core.as_ref() {
+            match create_mac_surface(Arc::clone(&c.client)) {
+                Ok((surface_id, view)) => {
+                    ctx.emit("ready", json!({ "ok": true }));
+                    c.load_initial_or_session(&initial_files);
+                    return Self {
+                        view,
+                        surface_id: Some(surface_id),
+                        core,
+                    };
+                }
+                Err(e) => {
+                    log::error!("Failed to create macOS mpv render surface: {e}");
+                    ctx.emit("error", json!({ "message": e }));
                 }
             }
+        }
+
+        let mtm =
+            MainThreadMarker::new().expect("macOS NativeComponent must be created on main thread");
+        let fallback = Retained::into_super(CineVideoView::new(mtm, 0));
+        Self {
+            view: fallback,
+            surface_id: None,
+            core,
         }
     }
 }
@@ -296,22 +334,28 @@ impl NativeComponent for MacMpvComponent {
     fn set_prop(&mut self, _name: &str, _value: Option<&JsonValue>) {}
 
     fn command(&mut self, name: &str, args: &JsonValue) {
-        match self.core.handle_command(name, args) {
-            CommandOutcome::Handled | CommandOutcome::SettingsApplied(_) => {}
-            CommandOutcome::QuitRequested { force_watch_later } => {
-                self.core.write_watch_later_if_needed(force_watch_later);
-                quit_app();
+        if let Some(core) = self.core.as_mut() {
+            match core.handle_command(name, args) {
+                CommandOutcome::Handled | CommandOutcome::SettingsApplied(_) => {}
+                CommandOutcome::QuitRequested { force_watch_later } => {
+                    core.write_watch_later_if_needed(force_watch_later);
+                    quit_app();
+                }
+                CommandOutcome::Unhandled => {
+                    log::debug!("Ignored platform command on macOS: {name}");
+                }
             }
-            CommandOutcome::Unhandled => {
-                log::debug!("Ignored platform command on macOS: {name}");
-            }
+        } else if name == "quit_window" {
+            quit_app();
         }
     }
 }
 
 impl Drop for MacMpvComponent {
     fn drop(&mut self) {
-        self.core.shutdown();
+        if let Some(core) = self.core.as_mut() {
+            core.shutdown();
+        }
         if let Some(id) = self.surface_id.take() {
             MAC_SURFACES.with(|map| {
                 map.borrow_mut().remove(&id);
@@ -323,28 +367,28 @@ impl Drop for MacMpvComponent {
 struct MacThumbComponent {
     view: Retained<NSView>,
     surface_id: Option<u64>,
-    core: ThumbCore,
+    core: Option<ThumbCore>,
 }
 
 impl MacThumbComponent {
     fn new(_ctx: ComponentContext) -> Self {
-        let core = ThumbCore::new();
-        match create_mac_surface(Arc::clone(&core.client)) {
-            Ok((surface_id, view)) => Self {
+        let core = ThumbCore::new().ok();
+        if let Some(c) = core.as_ref()
+            && let Ok((surface_id, view)) = create_mac_surface(Arc::clone(&c.client))
+        {
+            return Self {
                 view,
                 surface_id: Some(surface_id),
                 core,
-            },
-            Err(_) => {
-                let mtm = MainThreadMarker::new()
-                    .expect("macOS NativeComponent must be created on main thread");
-                let fallback = Retained::into_super(CineVideoView::new(mtm, 0));
-                Self {
-                    view: fallback,
-                    surface_id: None,
-                    core,
-                }
-            }
+            };
+        }
+        let mtm =
+            MainThreadMarker::new().expect("macOS NativeComponent must be created on main thread");
+        let fallback = Retained::into_super(CineVideoView::new(mtm, 0));
+        Self {
+            view: fallback,
+            surface_id: None,
+            core,
         }
     }
 }
@@ -355,17 +399,23 @@ impl NativeComponent for MacThumbComponent {
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
-        self.core.set_prop(name, value);
+        if let Some(core) = self.core.as_mut() {
+            core.set_prop(name, value);
+        }
     }
 
     fn command(&mut self, name: &str, args: &JsonValue) {
-        self.core.command(name, args);
+        if let Some(core) = self.core.as_mut() {
+            core.command(name, args);
+        }
     }
 }
 
 impl Drop for MacThumbComponent {
     fn drop(&mut self) {
-        self.core.shutdown();
+        if let Some(core) = self.core.as_mut() {
+            core.shutdown();
+        }
         if let Some(id) = self.surface_id.take() {
             MAC_SURFACES.with(|map| {
                 map.borrow_mut().remove(&id);

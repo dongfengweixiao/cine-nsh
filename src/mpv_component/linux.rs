@@ -29,7 +29,6 @@ use super::{
     thumbnail::ThumbPreviewComponent,
 };
 use crate::{
-    config::{compute_window_size, format_mpv_hex_rgba, parse_mpv_hex_rgba},
     i18n::tr_sys,
     mpv_ffi::{MpvClient, MpvRenderContext, resolve_gdk_display_handle},
 };
@@ -117,7 +116,7 @@ pub struct MpvVideoComponent {
     offload: gtk::GraphicsOffload,
     gl_area: gtk::GLArea,
     render_ctx: Rc<RefCell<Option<MpvRenderContext>>>,
-    core: MpvCore,
+    core: Option<MpvCore>,
     ctx: ComponentContext,
     base_decoration_layout: String,
     cursor_hidden: bool,
@@ -134,7 +133,14 @@ impl MpvVideoComponent {
         install_window_controls_css();
 
         let emit_ctx = ctx.clone();
-        let core = MpvCore::new(Arc::new(move |name, data| emit_ctx.emit(name, data)));
+        let core = match MpvCore::new(Arc::new(move |name, data| emit_ctx.emit(name, data))) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                log::error!("Failed to initialize libmpv: {e}");
+                ctx.emit("error", json!({ "message": format!("libmpv init failed: {e}") }));
+                None
+            }
+        };
 
         let gl_area = gtk::GLArea::new();
         gl_area.set_hexpand(true);
@@ -144,11 +150,13 @@ impl MpvVideoComponent {
 
         let offload = gtk::GraphicsOffload::new(Some(&gl_area));
         offload.set_can_target(false);
-        offload.set_enabled(if core.initial_settings.graphics_offload {
-            gtk::GraphicsOffloadEnabled::Enabled
-        } else {
-            gtk::GraphicsOffloadEnabled::Disabled
-        });
+        offload.set_enabled(
+            if core.as_ref().is_some_and(|c| c.initial_settings.graphics_offload) {
+                gtk::GraphicsOffloadEnabled::Enabled
+            } else {
+                gtk::GraphicsOffloadEnabled::Disabled
+            },
+        );
 
         let render_ctx: Rc<RefCell<Option<MpvRenderContext>>> = Rc::new(RefCell::new(None));
         let menu_button: OverlayMenuSlot = Rc::new(RefCell::new(None));
@@ -156,15 +164,18 @@ impl MpvVideoComponent {
 
         // Realize: attach libmpv OpenGL render context and mount the overlay Main Menu button.
         {
-            let client_ref = Arc::clone(&core.client);
+            let client_ref = core.as_ref().map(|c| Arc::clone(&c.client));
             let render_ctx_ref = Rc::clone(&render_ctx);
             let ctx_ready = ctx.clone();
             let menu_slot_realize = Rc::clone(&menu_button);
             let chrome_state_realize = Rc::clone(&chrome_state);
             let initial_files_clone = initial_files.clone();
             let screenshot_clone = screenshot_path.clone();
-            let restore_session = core.initial_settings.save_session && initial_files.is_empty();
-            let session_path = core.paths.last_playlist_file.clone();
+            let restore_session = core
+                .as_ref()
+                .is_some_and(|c| c.initial_settings.save_session)
+                && initial_files.is_empty();
+            let session_path = core.as_ref().map(|c| c.paths.last_playlist_file.clone());
 
             gl_area.connect_realize(move |area| {
                 {
@@ -183,6 +194,9 @@ impl MpvVideoComponent {
                 if let Some(shot_path) = screenshot_clone.clone() {
                     schedule_screenshot_capture(area, shot_path, !initial_files_clone.is_empty());
                 }
+                let Some(client_ref) = client_ref.as_ref().map(Arc::clone) else {
+                    return;
+                };
                 match attach_mpv_render_context(area, Arc::clone(&client_ref)) {
                     Ok(rctx) => {
                         *render_ctx_ref.borrow_mut() = Some(rctx);
@@ -194,8 +208,9 @@ impl MpvVideoComponent {
                                 let _ = client_ref.command_async(&["loadfile", file, mode]);
                             }
                         } else if restore_session
+                            && let Some(session_path) = session_path.as_ref()
                             && session_path.exists()
-                            && std::fs::metadata(&session_path).is_ok_and(|m| m.len() > 0)
+                            && std::fs::metadata(session_path).is_ok_and(|m| m.len() > 0)
                         {
                             let p = session_path.to_string_lossy().into_owned();
                             let _ = client_ref.command_async(&["loadfile", &p, "replace"]);
@@ -308,37 +323,10 @@ impl MpvVideoComponent {
         }
     }
 
-    fn resize_window_to_video(&self, mut vid_w: f64, mut vid_h: f64, rotate: i64) {
-        if !self.core.auto_window_resize || vid_w <= 0.0 || vid_h <= 0.0 {
-            return;
-        }
-        if rotate.rem_euclid(360) == 90 || rotate.rem_euclid(360) == 270 {
-            std::mem::swap(&mut vid_w, &mut vid_h);
-        }
-        let Some(win) = self.root_window() else {
-            return;
-        };
-        if win.is_fullscreen() || win.is_maximized() {
-            return;
-        }
-        let (mon_w, mon_h, scale) = win
-            .surface()
-            .and_then(|surface| {
-                let scale = f64::from(surface.scale_factor().max(1));
-                let monitor =
-                    gtk::prelude::WidgetExt::display(&win).monitor_at_surface(&surface)?;
-                let geom = monitor.geometry();
-                Some((f64::from(geom.width()), f64::from(geom.height()), scale))
-            })
-            .unwrap_or((0.0, 0.0, 1.0));
-        let (new_w, new_h) = compute_window_size(vid_w, vid_h, mon_w, mon_h, scale);
-        if (win.width() - new_w).abs() > 2 || (win.height() - new_h).abs() > 2 {
-            win.set_default_size(new_w, new_h);
-        }
-    }
-
     fn quit_gracefully(&self, force_watch_later: bool) {
-        self.core.write_watch_later_if_needed(force_watch_later);
+        if let Some(core) = self.core.as_ref() {
+            core.write_watch_later_if_needed(force_watch_later);
+        }
         if let Some(win) = self.root_window() {
             if let Some(app) = win.application() {
                 app.quit();
@@ -346,36 +334,6 @@ impl MpvVideoComponent {
                 win.close();
             }
         }
-    }
-
-    fn open_color_picker(&self, key: String, initial_hex: String, title: String) {
-        let Some(win) = self.root_window() else {
-            return;
-        };
-        let (r, g, b, a) = parse_mpv_hex_rgba(&initial_hex);
-        let init_rgba = gtk::gdk::RGBA::new(r, g, b, a);
-        let dialog = gtk::ColorDialog::builder()
-            .title(&title)
-            .modal(true)
-            .with_alpha(true)
-            .build();
-        let ctx = self.ctx.clone();
-        dialog.choose_rgba(
-            Some(&win),
-            Some(&init_rgba),
-            gtk::gio::Cancellable::NONE,
-            move |res| {
-                if let Ok(rgba) = res {
-                    let hex = format_mpv_hex_rgba(
-                        rgba.red(),
-                        rgba.green(),
-                        rgba.blue(),
-                        rgba.alpha(),
-                    );
-                    ctx.emit("color_picked", json!({ "key": key, "color": hex }));
-                }
-            },
-        );
     }
 
     fn open_font_picker(&self, title: String) {
@@ -419,21 +377,26 @@ impl NativeComponent for MpvVideoComponent {
     }
 
     fn command(&mut self, name: &str, args: &JsonValue) {
-        match self.core.handle_command(name, args) {
-            CommandOutcome::Handled => return,
-            CommandOutcome::SettingsApplied(s) => {
-                self.offload.set_enabled(if s.graphics_offload {
-                    gtk::GraphicsOffloadEnabled::Enabled
-                } else {
-                    gtk::GraphicsOffloadEnabled::Disabled
-                });
-                return;
+        if let Some(core) = self.core.as_mut() {
+            match core.handle_command(name, args) {
+                CommandOutcome::Handled => return,
+                CommandOutcome::SettingsApplied(s) => {
+                    self.offload.set_enabled(if s.graphics_offload {
+                        gtk::GraphicsOffloadEnabled::Enabled
+                    } else {
+                        gtk::GraphicsOffloadEnabled::Disabled
+                    });
+                    return;
+                }
+                CommandOutcome::QuitRequested { force_watch_later } => {
+                    self.quit_gracefully(force_watch_later);
+                    return;
+                }
+                CommandOutcome::Unhandled => {}
             }
-            CommandOutcome::QuitRequested { force_watch_later } => {
-                self.quit_gracefully(force_watch_later);
-                return;
-            }
-            CommandOutcome::Unhandled => {}
+        } else if name == "quit_window" {
+            self.quit_gracefully(false);
+            return;
         }
 
         match name {
@@ -476,54 +439,6 @@ impl NativeComponent for MpvVideoComponent {
                     menu_tooltip,
                 });
             }
-            "auto_resize_window" => {
-                let dw = args
-                    .get("w")
-                    .and_then(|v| v.as_f64())
-                    .or_else(|| self.core.client.get_property_double("dwidth"))
-                    .or_else(|| {
-                        self.core
-                            .client
-                            .get_property_i64("video-params/w")
-                            .map(|v| v as f64)
-                    })
-                    .unwrap_or(0.0);
-                let dh = args
-                    .get("h")
-                    .and_then(|v| v.as_f64())
-                    .or_else(|| self.core.client.get_property_double("dheight"))
-                    .or_else(|| {
-                        self.core
-                            .client
-                            .get_property_i64("video-params/h")
-                            .map(|v| v as f64)
-                    })
-                    .unwrap_or(0.0);
-                let rot = args
-                    .get("rotate")
-                    .and_then(|v| v.as_i64())
-                    .or_else(|| self.core.client.get_property_i64("video-params/rotate"))
-                    .unwrap_or(0);
-                self.resize_window_to_video(dw, dh, rot);
-            }
-            "pick_color" => {
-                let key = args
-                    .get("key")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("subtitle_color")
-                    .to_owned();
-                let color = args
-                    .get("color")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("#ebebeb")
-                    .to_owned();
-                let title = args
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Subtitle Color")
-                    .to_owned();
-                self.open_color_picker(key, color, title);
-            }
             "pick_font" => {
                 let title = args
                     .get("title")
@@ -546,7 +461,9 @@ impl Drop for MpvVideoComponent {
         {
             ov.remove_overlay(&btn);
         }
-        self.core.shutdown();
+        if let Some(core) = self.core.as_mut() {
+            core.shutdown();
+        }
         if self.gl_area.is_realized() {
             self.gl_area.make_current();
         }

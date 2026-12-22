@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Cine NSH
+Comment=Clean, distraction-free video player built with NSH and libmpv
+Exec=cine-nsh %U
+Icon=io.github.dongfengweixiao.cine_nsh
+Terminal=false
+Categories=AudioVideo;Video;Player;
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mpeg;video/ogg;video/mp2t;audio/mpeg;audio/flac;audio/ogg;audio/mp4;audio/x-wav;audio/aac;
+StartupNotify=true
+StartupWMClass=io.github.dongfengweixiao.cine_nsh

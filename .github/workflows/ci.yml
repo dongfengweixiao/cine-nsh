@@ -34,13 +34,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libmpv-dev libegl-dev libgl-dev pkg-config
 
-      - name: Install macOS system libraries (libmpv)
+      - name: Install macOS prebuilt libmpv SDK
         if: runner.os == 'macOS'
-        run: |
-          brew install mpv pkg-config
-          MPV_PREFIX="$(brew --prefix mpv)"
-          echo "MPV_LIB_DIR=${MPV_PREFIX}/lib" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=${MPV_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/setup-macos-mpv.sh arm64
 
       - name: Install Windows libmpv SDK
         if: runner.os == 'Windows'
@@ -66,4 +64,6 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: cargo test
+        env:
+          RUSTFLAGS: ${{ runner.os == 'macOS' && format('-C link-arg=-Wl,-rpath,{0}', env.MPV_LIB_DIR) || '' }}
         run: cargo test

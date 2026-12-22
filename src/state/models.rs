@@ -3,7 +3,7 @@
 use nsh_core::JsonValue;
 
 use crate::{
-    config::{ASPECT_RATIOS, resolve_lang_name},
+    config::{ASPECT_RATIOS, PlaylistItemKind, classify_playlist_item, resolve_lang_name},
     i18n,
 };
 
@@ -75,6 +75,20 @@ pub struct PlaylistItem {
     pub filename: String,
     pub title: String,
     pub playing: bool,
+    pub kind: PlaylistItemKind,
+}
+
+impl PlaylistItem {
+    pub fn new(index: usize, filename: String, title: String, playing: bool) -> Self {
+        let kind = classify_playlist_item(&filename);
+        Self {
+            index,
+            filename,
+            title,
+            playing,
+            kind,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,12 +113,6 @@ pub enum ActiveModal {
     Preferences,
     Shortcuts,
     About,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ContextMenuPos {
-    pub x: f32,
-    pub y: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

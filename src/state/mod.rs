@@ -7,16 +7,16 @@ use std::time::Duration;
 
 use nsh_core::{
     JsonValue,
-    desktop::WindowMode,
-    element::desktop::{WindowRef, current_window},
+    desktop::{WindowFrame, WindowMode},
+    element::desktop::{WindowRef, current_window, display, displays},
     file_dialog::{FileFilter, OpenDialog, SaveDialog},
     prelude::*,
 };
 use serde_json::json;
 
 pub use self::models::{
-    ActiveModal, ActivePopover, ChapterInfo, ContextMenuPos, EditionInfo, PlaylistItem, TrackInfo,
-    VideoOptions, match_aspect_override, match_crop_string,
+    ActiveModal, ActivePopover, ChapterInfo, EditionInfo, PlaylistItem, TrackInfo, VideoOptions,
+    match_aspect_override, match_crop_string,
 };
 use self::models::format_compact_speed;
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
     i18n,
 };
 
-/// Central `Copy` reactive state handle shared across all Cine H views and dialogs.
+/// Central `Copy` reactive state handle shared across all Cine NSH views and dialogs.
 #[derive(Clone, Copy)]
 pub struct CineState {
     pub mpv_ref: ElementRef,
@@ -89,7 +89,6 @@ pub struct CineState {
 
     // Video options
     pub options: Signal<VideoOptions>,
-    pub options_dropdown: Signal<Option<&'static str>>,
 
     // UI chrome & interaction
     pub osd_visible: Signal<bool>,
@@ -101,10 +100,7 @@ pub struct CineState {
     pub window_inactive: Signal<bool>,
     pub active_popover: Signal<ActivePopover>,
     pub active_modal: Signal<ActiveModal>,
-    pub context_menu: Signal<Option<ContextMenuPos>>,
     pub drag_hover: Signal<bool>,
-    pub toast_text: Signal<Option<String>>,
-    pub toast_seq: Signal<u64>,
     pub center_badge: Signal<Option<String>>,
     pub center_badge_seq: Signal<u64>,
     pub click_delay_seq: Signal<u64>,
@@ -120,9 +116,8 @@ pub struct CineState {
 
     // Settings & History
     pub settings: Signal<CineSettings>,
-    pub pref_dropdown: Signal<Option<&'static str>>,
+    pub volume_save_seq: Signal<u64>,
     pub history_groups: Signal<Vec<HistoryDayGroup>>,
-    pub history_show_all: Signal<bool>,
     pub history_clear_confirm: Signal<bool>,
     pub history_row_menu: Signal<Option<(String, i64)>>,
 
@@ -141,7 +136,10 @@ pub struct CineState {
 
 impl CineState {
     pub fn new() -> Self {
-        let paths = CinePaths::resolve();
+        Self::new_with_paths(CinePaths::resolve())
+    }
+
+    pub fn new_with_paths(paths: CinePaths) -> Self {
         let initial_settings = CineSettings::load(&paths);
         let initial_vol = initial_settings.volume as f64;
         let initial_loop = initial_settings.loop_state;
@@ -149,10 +147,12 @@ impl CineState {
         let win = current_window();
         let initial_lang = i18n::resolve_lang_from_nsh(locale_settings(), locale());
         let lang = signal(initial_lang);
+        install_longbridge_translator(initial_lang);
         effect(move || {
             let resolved = i18n::resolve_lang_from_nsh(locale_settings(), locale());
             if lang.get_untracked() != resolved {
                 lang.set(resolved);
+                install_longbridge_translator(resolved);
             }
         });
 
@@ -210,7 +210,6 @@ impl CineState {
             ab_loop_b_time: signal(None),
 
             options: signal(VideoOptions::default()),
-            options_dropdown: signal(None),
 
             osd_visible: signal(true),
             osd_hovered: signal(false),
@@ -221,10 +220,7 @@ impl CineState {
             window_inactive: signal(false),
             active_popover: signal(ActivePopover::None),
             active_modal: signal(ActiveModal::None),
-            context_menu: signal(None),
             drag_hover: signal(false),
-            toast_text: signal(None),
-            toast_seq: signal(0),
             center_badge: signal(None),
             center_badge_seq: signal(0),
             click_delay_seq: signal(0),
@@ -238,9 +234,8 @@ impl CineState {
             seek_drag_was_playing: signal(false),
 
             settings: signal(initial_settings),
-            pref_dropdown: signal(None),
+            volume_save_seq: signal(0),
             history_groups: signal(Vec::new()),
-            history_show_all: signal(false),
             history_clear_confirm: signal(false),
             history_row_menu: signal(None),
 
@@ -273,15 +268,9 @@ impl CineState {
     }
 
     pub fn show_toast(&self, msg: impl Into<String>) {
-        let next = self.toast_seq.get_untracked().wrapping_add(1);
-        self.toast_seq.set(next);
-        self.toast_text.set(Some(msg.into()));
-        let state = *self;
-        drop(set_timeout(Duration::from_millis(2400), move || {
-            if state.toast_seq.get_untracked() == next {
-                state.toast_text.set(None);
-            }
-        }));
+        nsh_longbridge::toast(msg.into())
+            .duration(Some(Duration::from_millis(2400)))
+            .show();
     }
 
     pub fn flash_center_badge(&self, icon: impl Into<String>) {
@@ -332,7 +321,6 @@ impl CineState {
                 && !state.osd_hovered.get_untracked()
                 && state.active_popover.get_untracked() == ActivePopover::None
                 && state.active_modal.get_untracked() == ActiveModal::None
-                && state.context_menu.get_untracked().is_none()
                 && !state.seeking_drag.get_untracked()
             {
                 state.osd_hovered.set(false);
@@ -414,7 +402,7 @@ impl CineState {
             state.set_speed(boosted);
             state.send_mpv(
                 "show_text",
-                json!({ "text": format!("{}x ⏩︎", format_compact_speed(boosted)), "duration_ms": 100_000_000 }),
+                json!({ "text": format!("{}x >>", format_compact_speed(boosted)), "duration_ms": 100_000_000 }),
             );
         }));
     }
@@ -473,28 +461,22 @@ impl CineState {
     }
 
     pub fn close_popups(&self) {
-        let had_any = self.active_popover.get_untracked() != ActivePopover::None
-            || self.context_menu.get_untracked().is_some();
+        let had_any = self.active_popover.get_untracked() != ActivePopover::None;
         self.active_popover.set(ActivePopover::None);
-        self.options_dropdown.set(None);
-        self.context_menu.set(None);
         if had_any && !self.idle.get_untracked() {
             self.bump_osd();
         }
     }
 
     pub fn toggle_popover(&self, pop: ActivePopover) {
-        self.context_menu.set(None);
         let cur = self.active_popover.get_untracked();
         if cur == pop {
             self.active_popover.set(ActivePopover::None);
-            self.options_dropdown.set(None);
             if !self.idle.get_untracked() {
                 self.bump_osd();
             }
         } else {
             if pop == ActivePopover::Options {
-                self.options_dropdown.set(None);
                 self.send_mpv("refresh_options", json!({}));
             }
             self.active_popover.set(pop);
@@ -504,26 +486,29 @@ impl CineState {
 
     pub fn open_modal(&self, modal: ActiveModal) {
         self.close_popups();
-        self.pref_dropdown.set(None);
-        self.history_clear_confirm.set(false);
-        self.history_row_menu.set(None);
+        batch(|| {
+            self.history_clear_confirm.set(false);
+            self.history_row_menu.set(None);
+            if modal == ActiveModal::Shortcuts {
+                self.shortcuts_search.set(String::new());
+                self.shortcuts_section.set(None);
+            }
+            if modal == ActiveModal::Playlist {
+                self.playlist_search.set(String::new());
+                self.playlist_search_open.set(false);
+                self.playlist_add_menu_open.set(false);
+                self.playlist_row_menu.set(None);
+                self.playlist_drag_from.set(None);
+                self.playlist_drag_over.set(None);
+            }
+            self.active_modal.set(modal);
+        });
         if modal == ActiveModal::History {
             self.reload_history();
         }
-        if modal == ActiveModal::Shortcuts {
-            self.shortcuts_search.set(String::new());
-            self.shortcuts_section.set(None);
-        }
         if modal == ActiveModal::Playlist {
-            self.playlist_search.set(String::new());
-            self.playlist_search_open.set(false);
-            self.playlist_add_menu_open.set(false);
-            self.playlist_row_menu.set(None);
-            self.playlist_drag_from.set(None);
-            self.playlist_drag_over.set(None);
             self.send_mpv("refresh_playlist", json!({}));
         }
-        self.active_modal.set(modal);
     }
 
     pub fn toggle_playlist_modal(&self) {
@@ -546,11 +531,13 @@ impl CineState {
 
     pub fn close_modal(&self) {
         let had_modal = self.active_modal.get_untracked() != ActiveModal::None;
-        self.playlist_add_menu_open.set(false);
-        self.playlist_row_menu.set(None);
-        self.playlist_drag_from.set(None);
-        self.playlist_drag_over.set(None);
-        self.active_modal.set(ActiveModal::None);
+        batch(|| {
+            self.playlist_add_menu_open.set(false);
+            self.playlist_row_menu.set(None);
+            self.playlist_drag_from.set(None);
+            self.playlist_drag_over.set(None);
+            self.active_modal.set(ActiveModal::None);
+        });
         if had_modal && !self.idle.get_untracked() {
             self.osd_hovered.set(false);
             self.bump_osd();
@@ -593,7 +580,21 @@ impl CineState {
             "set_volume",
             json!({ "volume": clamped, "show_osd": show_osd }),
         );
-        self.update_settings(|s| s.volume = clamped.round() as i32);
+        self.settings.update(|s| s.volume = clamped.round() as i32);
+        let next_seq = self.volume_save_seq.get_untracked().wrapping_add(1);
+        self.volume_save_seq.set(next_seq);
+        let state = *self;
+        drop(set_timeout(Duration::from_millis(300), move || {
+            if state.volume_save_seq.get_untracked() == next_seq {
+                state.persist_settings_only();
+            }
+        }));
+    }
+
+    /// Immediately persists `settings.json` without re-sending `apply_settings` to libmpv.
+    pub fn persist_settings_only(&self) {
+        let updated = self.settings.get_untracked();
+        self.paths.with(|p| updated.save(p));
     }
 
     pub fn add_volume(&self, delta: f64) {
@@ -1010,9 +1011,76 @@ impl CineState {
     pub fn reload_history(&self) {
         let hist_path = self.paths.with(|p| p.watch_history_jsonl.clone());
         let lang = self.lang.get_untracked();
-        let groups = load_watch_history(&hist_path, lang);
-        self.history_groups.set(groups);
-        self.history_show_all.set(false);
+        let state = *self;
+        spawn(async move {
+            if let Ok(groups) = blocking(move || load_watch_history(&hist_path, lang)).await {
+                state.history_groups.set(groups);
+            }
+        });
+    }
+
+    /// Resizes the active desktop window to match the current video dimensions and rotation
+    /// across Linux, Windows, and macOS using NSH's cross-platform display & window bounds API.
+    pub fn auto_resize_window(&self) {
+        if !self.settings.get_untracked().auto_window_resize {
+            return;
+        }
+        let mut vid_w = self.video_dwidth.get_untracked() as f64;
+        let mut vid_h = self.video_dheight.get_untracked() as f64;
+        if vid_w <= 0.0 || vid_h <= 0.0 {
+            vid_w = self.video_w.get_untracked() as f64;
+            vid_h = self.video_h.get_untracked() as f64;
+        }
+        if vid_w <= 0.0 || vid_h <= 0.0 {
+            return;
+        }
+        let rotate = self.video_rotate.get_untracked();
+        if rotate.rem_euclid(360) == 90 || rotate.rem_euclid(360) == 270 {
+            std::mem::swap(&mut vid_w, &mut vid_h);
+        }
+        if self.fullscreen.get_untracked() {
+            return;
+        }
+        let ws = self.win_ref.with(|w| w.state());
+        if let Some(ws) = ws
+            && matches!(ws.mode, WindowMode::FullScreen | WindowMode::Maximized)
+        {
+            return;
+        }
+        let active_display = ws
+            .and_then(|w| w.display.and_then(display))
+            .or_else(|| {
+                let all = displays();
+                all.iter()
+                    .find(|d| d.primary)
+                    .cloned()
+                    .or_else(|| all.into_iter().next())
+            });
+        let (mon_w, mon_h, scale) = active_display
+            .map(|d| {
+                (
+                    f64::from(d.visible_bounds.size.width.0),
+                    f64::from(d.visible_bounds.size.height.0),
+                    f64::from(d.scale_factor.max(1.0)),
+                )
+            })
+            .unwrap_or((0.0, 0.0, 1.0));
+        let (new_w, new_h) = crate::config::compute_window_size(vid_w, vid_h, mon_w, mon_h, scale);
+        let cur_w = ws
+            .map(|w| w.content_bounds.size.width.0.round() as i32)
+            .unwrap_or(0);
+        let cur_h = ws
+            .map(|w| w.content_bounds.size.height.0.round() as i32)
+            .unwrap_or(0);
+        if (cur_w - new_w).abs() > 2 || (cur_h - new_h).abs() > 2 {
+            self.win_ref.with(|w| {
+                w.set_bounds(WindowFrame {
+                    width: Some(px(new_w as f32)),
+                    height: Some(px(new_h as f32)),
+                    ..Default::default()
+                });
+            });
+        }
     }
 
     pub fn remove_history_item(&self, target_path: &str, target_time: i64) {
@@ -1047,4 +1115,20 @@ impl Default for CineState {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Bridges `nsh-longbridge`'s built-in UI labels (Close, Loading, Back, etc.) into Cine NSH's
+/// 26-language GNU Gettext catalog.
+fn install_longbridge_translator(lang: &'static str) {
+    use nsh_longbridge::foundation::labels::Label;
+    nsh_longbridge::set_translator(move |label: Label| {
+        let msgid = match label {
+            Label::Loading => "Loading",
+            Label::Close => "Close",
+            Label::Back => "Back",
+            _ => return None,
+        };
+        let translated = i18n::translate(lang, msgid);
+        Some(SharedString::from(translated))
+    });
 }

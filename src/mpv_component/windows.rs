@@ -128,7 +128,7 @@ fn draw_sw_frame(
 }
 
 struct WinMpvComponent {
-    core: MpvCore,
+    core: Option<MpvCore>,
     render_ctx: Option<MpvSwRenderContext>,
     pixels: RefCell<Vec<u8>>,
     redraw_pending: Arc<AtomicBool>,
@@ -137,27 +137,36 @@ struct WinMpvComponent {
 impl WinMpvComponent {
     fn new(ctx: ComponentContext, initial_files: Vec<String>) -> Self {
         let emit_ctx = ctx.clone();
-        let core = MpvCore::new(Arc::new(move |name, data| emit_ctx.emit(name, data)));
+        let core = match MpvCore::new(Arc::new(move |name, data| emit_ctx.emit(name, data))) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                log::error!("Failed to initialize libmpv: {e}");
+                ctx.emit("error", json!({ "message": format!("libmpv init failed: {e}") }));
+                None
+            }
+        };
         let redraw_pending = Arc::new(AtomicBool::new(false));
         let rp = Arc::clone(&redraw_pending);
         let ctx_draw = ctx.clone();
 
-        let render_ctx = match MpvSwRenderContext::create(Arc::clone(&core.client), move || {
-            if !rp.swap(true, Ordering::AcqRel) {
-                ctx_draw.redraw();
+        let render_ctx = core.as_ref().and_then(|c| {
+            match MpvSwRenderContext::create(Arc::clone(&c.client), move || {
+                if !rp.swap(true, Ordering::AcqRel) {
+                    ctx_draw.redraw();
+                }
+            }) {
+                Ok(rctx) => {
+                    ctx.emit("ready", json!({ "ok": true }));
+                    c.load_initial_or_session(&initial_files);
+                    Some(rctx)
+                }
+                Err(e) => {
+                    log::error!("Failed to create mpv software render context: {e}");
+                    ctx.emit("error", json!({ "message": e }));
+                    None
+                }
             }
-        }) {
-            Ok(rctx) => {
-                ctx.emit("ready", json!({ "ok": true }));
-                core.load_initial_or_session(&initial_files);
-                Some(rctx)
-            }
-            Err(e) => {
-                log::error!("Failed to create mpv software render context: {e}");
-                ctx.emit("error", json!({ "message": e }));
-                None
-            }
-        };
+        });
 
         Self {
             core,
@@ -179,29 +188,36 @@ impl NativeComponent for WinMpvComponent {
     fn set_prop(&mut self, _name: &str, _value: Option<&JsonValue>) {}
 
     fn command(&mut self, name: &str, args: &JsonValue) {
-        match self.core.handle_command(name, args) {
-            CommandOutcome::Handled | CommandOutcome::SettingsApplied(_) => {}
-            CommandOutcome::QuitRequested { force_watch_later } => {
-                self.core.write_watch_later_if_needed(force_watch_later);
-                // SAFETY: signals the Win32 message loop to exit cleanly.
-                unsafe { PostQuitMessage(0) };
+        if let Some(core) = self.core.as_mut() {
+            match core.handle_command(name, args) {
+                CommandOutcome::Handled | CommandOutcome::SettingsApplied(_) => {}
+                CommandOutcome::QuitRequested { force_watch_later } => {
+                    core.write_watch_later_if_needed(force_watch_later);
+                    // SAFETY: signals the Win32 message loop to exit cleanly.
+                    unsafe { PostQuitMessage(0) };
+                }
+                CommandOutcome::Unhandled => {
+                    log::debug!("Ignored platform command on Windows: {name}");
+                }
             }
-            CommandOutcome::Unhandled => {
-                log::debug!("Ignored platform command on Windows: {name}");
-            }
+        } else if name == "quit_window" {
+            // SAFETY: signals the Win32 message loop to exit cleanly.
+            unsafe { PostQuitMessage(0) };
         }
     }
 }
 
 impl Drop for WinMpvComponent {
     fn drop(&mut self) {
-        self.core.shutdown();
+        if let Some(core) = self.core.as_mut() {
+            core.shutdown();
+        }
         self.render_ctx.take();
     }
 }
 
 struct WinThumbComponent {
-    core: ThumbCore,
+    core: Option<ThumbCore>,
     render_ctx: Option<MpvSwRenderContext>,
     pixels: RefCell<Vec<u8>>,
     redraw_pending: Arc<AtomicBool>,
@@ -209,16 +225,18 @@ struct WinThumbComponent {
 
 impl WinThumbComponent {
     fn new(ctx: ComponentContext) -> Self {
-        let core = ThumbCore::new();
+        let core = ThumbCore::new().ok();
         let redraw_pending = Arc::new(AtomicBool::new(false));
         let rp = Arc::clone(&redraw_pending);
 
-        let render_ctx = MpvSwRenderContext::create(Arc::clone(&core.client), move || {
-            if !rp.swap(true, Ordering::AcqRel) {
-                ctx.redraw();
-            }
-        })
-        .ok();
+        let render_ctx = core.as_ref().and_then(|c| {
+            MpvSwRenderContext::create(Arc::clone(&c.client), move || {
+                if !rp.swap(true, Ordering::AcqRel) {
+                    ctx.redraw();
+                }
+            })
+            .ok()
+        });
 
         Self {
             core,
@@ -238,17 +256,23 @@ impl NativeComponent for WinThumbComponent {
     }
 
     fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
-        self.core.set_prop(name, value);
+        if let Some(core) = self.core.as_mut() {
+            core.set_prop(name, value);
+        }
     }
 
     fn command(&mut self, name: &str, args: &JsonValue) {
-        self.core.command(name, args);
+        if let Some(core) = self.core.as_mut() {
+            core.command(name, args);
+        }
     }
 }
 
 impl Drop for WinThumbComponent {
     fn drop(&mut self) {
-        self.core.shutdown();
+        if let Some(core) = self.core.as_mut() {
+            core.shutdown();
+        }
         self.render_ctx.take();
     }
 }

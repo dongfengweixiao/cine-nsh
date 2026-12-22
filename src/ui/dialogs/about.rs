@@ -1,6 +1,10 @@
-//! About Cine H modal dialog.
+//! About Cine NSH modal dialog powered by `nsh-longbridge` `Badge` & `DescriptionList`.
 
 use nsh_core::prelude::*;
+use nsh_longbridge::{
+    BadgeVariant, Size, badge, description_details, description_item, description_list,
+    description_term,
+};
 
 use crate::{
     config::{APP_ID, APP_NAME, APP_VERSION},
@@ -8,16 +12,13 @@ use crate::{
     ui::{
         components::{boxed_card, dialog_card, modal_header},
         icons::app_logo,
-        theme::{
-            ACCENT, ACCENT_STANDALONE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, c_rgb, c_rgba,
-            card_divider,
-        },
+        theme::{TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, c_rgb},
     },
 };
 
 pub(super) fn about_dialog(state: CineState) -> View {
-    dialog_card(400.0, 460.0)
-        .child(modal_header(state.t("About Cine H"), state))
+    dialog_card(420.0, 480.0)
+        .child(modal_header(state.t("About Cine NSH"), state))
         .child(
             view()
                 .w_full()
@@ -35,19 +36,7 @@ pub(super) fn about_dialog(state: CineState) -> View {
                         .font_weight(FontWeight::BOLD)
                         .text_color(c_rgb(TEXT_PRIMARY)),
                 )
-                .child(
-                    view()
-                        .px(px(12.0))
-                        .py(px(4.0))
-                        .rounded_full()
-                        .bg(c_rgba(ACCENT, 0.22))
-                        .child(
-                            text(APP_VERSION)
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(c_rgb(ACCENT_STANDALONE)),
-                        ),
-                )
+                .child(badge().variant(BadgeVariant::Secondary).child(APP_VERSION))
                 .child(
                     text(state.t("Rust + NSH (Native Shell) + libmpv"))
                         .text_size(px(13.0))
@@ -61,37 +50,25 @@ pub(super) fn about_dialog(state: CineState) -> View {
                     .text_color(c_rgb(TEXT_MUTED)),
                 )
                 .child(
-                    boxed_card()
-                        .mt(px(6.0))
-                        .child(about_meta_row(state.t("Application ID"), APP_ID))
-                        .child(card_divider())
-                        .child(about_meta_row(state.t("License"), "GPL-3.0-or-later"))
-                        .child(card_divider())
-                        .child(about_meta_row(
-                            state.t("Acknowledgements"),
-                            "MPV · GTK4 · NSH",
-                        )),
+                    boxed_card().mt(px(6.0)).p(px(14.0)).child(
+                        description_list()
+                            .size(Size::Sm)
+                            .child(
+                                description_item()
+                                    .child(description_term().child(state.t("Application ID")))
+                                    .child(description_details().child(APP_ID)),
+                            )
+                            .child(
+                                description_item()
+                                    .child(description_term().child(state.t("License")))
+                                    .child(description_details().child("GPL-3.0-or-later")),
+                            )
+                            .child(
+                                description_item()
+                                    .child(description_term().child(state.t("Acknowledgements")))
+                                    .child(description_details().child("MPV · GTK4 · NSH")),
+                            ),
+                    ),
                 ),
-        )
-}
-
-fn about_meta_row(key: String, val: &'static str) -> View {
-    view()
-        .w_full()
-        .px(px(14.0))
-        .py(px(10.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .child(
-            text(key)
-                .text_size(px(13.0))
-                .text_color(c_rgb(TEXT_PRIMARY)),
-        )
-        .child(
-            text(val)
-                .text_size(px(12.5))
-                .text_color(c_rgb(TEXT_SECONDARY)),
         )
 }

@@ -1,21 +1,26 @@
-//! Preferences modal dialog with Adwaita boxed cards and native color/font pickers.
+//! Preferences modal dialog with Adwaita boxed cards, `nsh-longbridge` controls, and
+//! cross-platform color picker (`nsh_base::color_picker`) + native font picker.
 
-use nsh_base::input;
+use nsh_base::{
+    ColorChannel, ColorFormat, ColorPickerEvent, ColorSpace, color_area, color_eye_dropper,
+    color_field, color_picker, color_slider,
+};
 use nsh_core::prelude::*;
+use nsh_longbridge::{
+    ButtonVariant, Size, button as lb_button, input as lb_input, number_input, popover,
+};
 use serde_json::json;
 
 use crate::{
-    config::{PrimaryClickAction, SecondaryClickAction, parse_mpv_hex_rgba},
+    config::{PrimaryClickAction, SecondaryClickAction, format_mpv_hex_rgba, parse_mpv_hex_rgba},
     state::CineState,
     ui::{
         components::{
-            adw_switch, boxed_card, circular_glyph_button, circular_icon_button, dialog_card,
-            dropdown_select_row, modal_header, switch_row,
+            adw_switch, boxed_card, circular_icon_button, dialog_card, dropdown_select_row,
+            modal_header, switch_row,
         },
         icons::{Icon, icon},
-        theme::{
-            ADW_CARD_BG, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, c_rgb, c_rgba, card_divider,
-        },
+        theme::{ADW_CARD_BG, TEXT_PRIMARY, TEXT_SECONDARY, c_rgb, c_rgba, card_divider},
     },
 };
 
@@ -131,25 +136,7 @@ pub(super) fn preferences_dialog(state: CineState) -> View {
                             .child(card_divider())
                             .child(pref_font_row(state))
                             .child(card_divider())
-                            .child(pref_stepper_row(
-                                state,
-                                state.t("Subtitle Scale"),
-                                move || format!("{:.2}", state.settings.get().subtitle_scale),
-                                move || {
-                                    state.update_settings(|s| {
-                                        s.subtitle_scale =
-                                            ((s.subtitle_scale - 0.05).max(0.1) * 100.0).round()
-                                                / 100.0;
-                                    });
-                                },
-                                move || {
-                                    state.update_settings(|s| {
-                                        s.subtitle_scale =
-                                            ((s.subtitle_scale + 0.05).min(3.0) * 100.0).round()
-                                                / 100.0;
-                                    });
-                                },
-                            ))
+                            .child(pref_scale_row(state))
                             .child(card_divider())
                             .child(pref_sub_bg_row(state)),
                     )
@@ -202,7 +189,9 @@ pub(super) fn preferences_dialog(state: CineState) -> View {
                     // Bottom card: Open Config Folder >
                     .child({
                         let cfg_label = state.t("Open Config Folder");
-                        view()
+                        lb_button()
+                            .variant(ButtonVariant::Secondary)
+                            .accessibility_label(Some(SharedString::from(cfg_label.clone())))
                             .w_full()
                             .h(px(48.0))
                             .px(px(16.0))
@@ -212,15 +201,7 @@ pub(super) fn preferences_dialog(state: CineState) -> View {
                             .border_color(c_rgba(0xFFFFFF, 0.06))
                             .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.12)))
                             .active(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(6.0))
-                            .cursor_pointer()
-                            .role(AccessibilityRole::Button)
-                            .label(cfg_label.clone())
-                            .on_press(move |_: &PressEvent| state.open_config_folder())
+                            .on_press(move |_: &_| state.open_config_folder())
                             .child(
                                 text(cfg_label)
                                     .text_size(px(14.0))
@@ -241,6 +222,98 @@ fn mpv_hex_to_hsla(hex: &str) -> Hsla {
     c_rgba((r8 << 16) | (g8 << 8) | b8, a.clamp(0.15, 1.0))
 }
 
+fn hsla_to_mpv_hex(c: Hsla) -> String {
+    let rgba = c.to_rgb();
+    format_mpv_hex_rgba(rgba.r, rgba.g, rgba.b, rgba.a)
+}
+
+fn color_picker_popover_content(
+    color_hex: impl Fn() -> String + Copy + 'static,
+    on_apply: impl Fn(String) + Copy + 'static,
+) -> View {
+    let thumb = "size-4 rounded-full border-2 border-white";
+    view().w(px(236.0)).child(
+        color_picker()
+            .value(move || mpv_hex_to_hsla(&color_hex()))
+            .format(ColorFormat::Hex)
+            .on_change(move |e: &ColorPickerEvent| {
+                if let ColorPickerEvent::Change(hsla, _) = e {
+                    on_apply(hsla_to_mpv_hex(*hsla));
+                }
+            })
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                color_area()
+                    .accessibility_label("Color")
+                    .h(px(136.0))
+                    .w_full()
+                    .panel_class(Some(SharedString::from("rounded-lg")))
+                    .thumb_class(Some(SharedString::from(thumb)))
+                    .fill_thumb(true),
+            )
+            .child(
+                color_slider()
+                    .color_space(ColorSpace::Hsb)
+                    .channel(ColorChannel::Hue)
+                    .accessibility_label("Hue")
+                    .h(px(18.0))
+                    .w_full()
+                    .justify_center()
+                    .px(px(6.0))
+                    .track_class(Some(SharedString::from("h-2.5 rounded-full")))
+                    .thumb_class(Some(SharedString::from(thumb)))
+                    .fill_thumb(true),
+            )
+            .child(
+                color_slider()
+                    .color_space(ColorSpace::Hsb)
+                    .channel(ColorChannel::Alpha)
+                    .accessibility_label("Alpha")
+                    .h(px(18.0))
+                    .w_full()
+                    .justify_center()
+                    .px(px(6.0))
+                    .track_class(Some(SharedString::from("h-2.5 rounded-full")))
+                    .thumb_class(Some(SharedString::from(thumb)))
+                    .fill_thumb(true),
+            )
+            .child(
+                view()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        color_field()
+                            .format(ColorFormat::Hex)
+                            .accessibility_label("Hex")
+                            .flex_1()
+                            .h(px(30.0))
+                            .px(px(8.0))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(c_rgba(0xFFFFFF, 0.16))
+                            .text_color(c_rgb(TEXT_PRIMARY))
+                            .text_size(px(12.5)),
+                    )
+                    .child(
+                        color_eye_dropper()
+                            .accessibility_label("Pick color from screen")
+                            .app_class(Some(SharedString::from(
+                                "h-7 px-2 rounded-md bg-white/10 hover:bg-white/20 disabled:hidden items-center justify-center",
+                            )))
+                            .child(
+                                text("Pick")
+                                    .text_size(px(11.5))
+                                    .text_color(c_rgb(TEXT_PRIMARY)),
+                            ),
+                    ),
+            ),
+    )
+}
+
 fn pref_color_row(
     state: CineState,
     title: String,
@@ -248,7 +321,24 @@ fn pref_color_row(
     color_hex: impl Fn() -> String + Copy + 'static,
     on_reset: impl Fn() + 'static,
 ) -> View {
-    let picker_title = title.clone();
+    let swatch_trigger = lb_button()
+        .variant(ButtonVariant::Outline)
+        .accessibility_label(Some(SharedString::from(title.clone())))
+        .w(px(46.0))
+        .h(px(30.0))
+        .p(px(3.0))
+        .rounded_lg()
+        .bg(c_rgba(0xFFFFFF, 0.10))
+        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
+        .border_1()
+        .border_color(c_rgba(0xFFFFFF, 0.16))
+        .child(
+            view()
+                .size_full()
+                .rounded(px(5.0))
+                .bg(move || mpv_hex_to_hsla(&color_hex())),
+        );
+
     view()
         .w_full()
         .min_h(px(52.0))
@@ -260,7 +350,7 @@ fn pref_color_row(
         .justify_between()
         .gap(px(12.0))
         .child(
-            text(title.clone())
+            text(title)
                 .text_size(px(14.0))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(c_rgb(TEXT_PRIMARY)),
@@ -272,34 +362,17 @@ fn pref_color_row(
                 .items_center()
                 .gap(px(10.0))
                 .child(
-                    view()
-                        .w(px(46.0))
-                        .h(px(30.0))
-                        .p(px(3.0))
-                        .rounded_lg()
-                        .bg(c_rgba(0xFFFFFF, 0.10))
-                        .hover(|s| s.bg(c_rgba(0xFFFFFF, 0.18)))
-                        .border_1()
-                        .border_color(c_rgba(0xFFFFFF, 0.16))
-                        .cursor_pointer()
-                        .role(AccessibilityRole::Button)
-                        .label(title)
-                        .on_press(move |_: &PressEvent| {
-                            state.send_mpv(
-                                "pick_color",
-                                json!({
-                                    "key": key,
-                                    "color": color_hex(),
-                                    "title": picker_title,
-                                }),
-                            );
-                        })
-                        .child(
-                            view()
-                                .size_full()
-                                .rounded(px(5.0))
-                                .bg(move || mpv_hex_to_hsla(&color_hex())),
-                        ),
+                    popover()
+                        .align(Align::End)
+                        .style(|s| s.w(px(260.0)).p(px(12.0)))
+                        .trigger(swatch_trigger)
+                        .child(color_picker_popover_content(color_hex, move |hex| {
+                            state.update_settings(|s| match key {
+                                "subtitle_color" => s.subtitle_color = hex,
+                                "subtitle_bg_color" => s.subtitle_bg_color = hex,
+                                _ => {}
+                            });
+                        })),
                 )
                 .child(circular_icon_button(
                     Icon::Undo,
@@ -372,7 +445,26 @@ fn pref_font_row(state: CineState) -> View {
 
 fn pref_sub_bg_row(state: CineState) -> View {
     let title = state.t("Subtitle Background");
-    let picker_title = title.clone();
+    let bg_swatch_trigger = lb_button()
+        .variant(ButtonVariant::Outline)
+        .disabled(move || !state.settings.get().subtitle_bg)
+        .accessibility_label(Some(SharedString::from(
+            state.t("Subtitle Background Color"),
+        )))
+        .w(px(46.0))
+        .h(px(30.0))
+        .p(px(3.0))
+        .rounded_lg()
+        .bg(c_rgba(0xFFFFFF, 0.08))
+        .border_1()
+        .border_color(c_rgba(0xFFFFFF, 0.14))
+        .child(
+            view()
+                .size_full()
+                .rounded(px(5.0))
+                .bg(move || mpv_hex_to_hsla(&state.settings.get().subtitle_bg_color)),
+        );
+
     view()
         .w_full()
         .min_h(px(52.0))
@@ -400,45 +492,18 @@ fn pref_sub_bg_row(state: CineState) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(12.0))
+                .on_press(|_: &PressEvent| {})
                 .child(
-                    view()
-                        .w(px(46.0))
-                        .h(px(30.0))
-                        .p(px(3.0))
-                        .rounded_lg()
-                        .bg(c_rgba(0xFFFFFF, 0.08))
-                        .border_1()
-                        .border_color(c_rgba(0xFFFFFF, 0.14))
-                        .opacity(move || {
-                            if state.settings.get().subtitle_bg {
-                                1.0_f32
-                            } else {
-                                0.40_f32
-                            }
-                        })
-                        .cursor_pointer()
-                        .role(AccessibilityRole::Button)
-                        .label(state.t("Subtitle Background Color"))
-                        .on_press(move |_: &PressEvent| {
-                            if state.settings.get_untracked().subtitle_bg {
-                                state.send_mpv(
-                                    "pick_color",
-                                    json!({
-                                        "key": "subtitle_bg_color",
-                                        "color": state.settings.get_untracked().subtitle_bg_color,
-                                        "title": picker_title,
-                                    }),
-                                );
-                            }
-                        })
-                        .child(
-                            view()
-                                .size_full()
-                                .rounded(px(5.0))
-                                .bg(move || {
-                                    mpv_hex_to_hsla(&state.settings.get().subtitle_bg_color)
-                                }),
-                        ),
+                    popover()
+                        .align(Align::End)
+                        .style(|s| s.w(px(260.0)).p(px(12.0)))
+                        .trigger(bg_swatch_trigger)
+                        .child(color_picker_popover_content(
+                            move || state.settings.get().subtitle_bg_color,
+                            move |hex| {
+                                state.update_settings(|s| s.subtitle_bg_color = hex);
+                            },
+                        )),
                 )
                 .child(adw_switch(
                     title,
@@ -454,6 +519,7 @@ fn pref_lang_entry_row(
     val: Signal<String>,
     on_change: impl Fn(String) + 'static,
 ) -> View {
+    let title_str = title.into();
     view()
         .w_full()
         .px(px(14.0))
@@ -462,32 +528,23 @@ fn pref_lang_entry_row(
         .flex_col()
         .gap(px(4.0))
         .child(
-            text(title.into())
+            text(title_str.clone())
                 .text_size(px(11.5))
                 .text_color(c_rgb(TEXT_SECONDARY)),
         )
         .child(
-            input()
+            lb_input()
+                .size(Size::Sm)
                 .w_full()
-                .h(px(30.0))
-                .px(px(2.0))
-                .bg(c_rgba(0x000000, 0.0))
-                .text_color(c_rgb(TEXT_PRIMARY))
-                .text_size(px(14.0))
-                .placeholder(placeholder.into())
-                .placeholder_color(c_rgb(TEXT_MUTED))
-                .value(val)
-                .on_change(move |v: &str| on_change(v.to_owned())),
+                .accessibility_label(Some(SharedString::from(title_str)))
+                .placeholder(Some(SharedString::from(placeholder.into())))
+                .value(move || Some(SharedString::from(val.get())))
+                .on_change(move |v: &String| on_change(v.clone())),
         )
 }
 
-fn pref_stepper_row(
-    state: CineState,
-    title: impl Into<String>,
-    value_text: impl Fn() -> String + 'static,
-    on_dec: impl Fn() + 'static,
-    on_inc: impl Fn() + 'static,
-) -> View {
+fn pref_scale_row(state: CineState) -> View {
+    let title = state.t("Subtitle Scale");
     view()
         .w_full()
         .min_h(px(52.0))
@@ -497,24 +554,26 @@ fn pref_stepper_row(
         .flex_row()
         .items_center()
         .justify_between()
+        .gap(px(12.0))
         .child(
-            text(title.into())
+            text(title.clone())
                 .text_size(px(14.0))
                 .text_color(c_rgb(TEXT_PRIMARY)),
         )
         .child(
-            view()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(10.0))
-                .child(
-                    text(value_text)
-                        .w(px(38.0))
-                        .text_size(px(14.0))
-                        .text_color(c_rgb(TEXT_PRIMARY)),
-                )
-                .child(circular_glyph_button("−", state.t("Decrease"), on_dec))
-                .child(circular_glyph_button("+", state.t("Increase"), on_inc)),
+            number_input()
+                .size(Size::Sm)
+                .w(px(128.0))
+                .min(Some(0.1))
+                .max(Some(3.0))
+                .step(0.05)
+                .accessibility_label(Some(SharedString::from(title)))
+                .value(move || Some(state.settings.get().subtitle_scale))
+                .on_change(move |v: &Option<f64>| {
+                    if let Some(next) = v {
+                        let rounded = (next.clamp(0.1, 3.0) * 100.0).round() / 100.0;
+                        state.update_settings(|s| s.subtitle_scale = rounded);
+                    }
+                }),
         )
 }
